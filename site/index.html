@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+
+  <title>nixarch &mdash; declarative Arch/CachyOS workstations, the Nix way</title>
+  <meta name="description" content="nixarch is a pre-alpha base layer for running Arch-family desktops and laptops under Nix control without NixOS: system-manager for the system layer, home-manager for the user layer. Two real system-manager modules have landed so far.">
+
+  <meta name="theme-color" content="#0b1120" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+
+  <meta property="og:title" content="nixarch">
+  <meta property="og:description" content="Declarative Arch/CachyOS workstations, managed the Nix way — a pre-alpha base built on system-manager and home-manager, with two real modules landed so far.">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://nixarch.corbet.ch">
+
+  <link rel="stylesheet" href="https://v1.foss.design.corbet.ch/assets/base.css">
+  <link rel="stylesheet" href="./theme.css">
+</head>
+<body>
+
+<header class="hero">
+  <nav>
+    <a href="/" class="nav-brand">nixarch</a>
+    <div class="nav-links">
+      <a href="https://github.com/julian-corbet/nixarch-corbet-ch">GitHub</a>
+      <a href="#status">Status</a>
+      <a href="#roadmap">Roadmap</a>
+    </div>
+  </nav>
+
+  <div class="hero-content">
+    <h1>nixarch</h1>
+    <p class="tagline">Declarative Arch/CachyOS workstations, managed the Nix way.</p>
+    <p class="subtitle">
+      A reusable base for running Arch-family desktops and laptops under
+      Nix control without switching to NixOS: <code>system-manager</code>
+      for the system layer, <code>home-manager</code> for the user layer,
+      plus patterns for CachyOS-specific concerns expressed as data.
+    </p>
+    <div class="cta">
+      <a href="#status" class="btn btn-primary">Read the Status</a>
+      <a href="https://github.com/julian-corbet/nixarch-corbet-ch" class="btn btn-secondary">View on GitHub</a>
+    </div>
+  </div>
+</header>
+
+<main>
+
+<section id="status" class="how-it-works">
+  <div class="container">
+    <h2>Status: pre-alpha</h2>
+    <div class="steps">
+      <div class="step">
+        <div class="step-num">✓</div>
+        <h3>Two real modules have landed</h3>
+        <p>
+          <code>device-gids</code> and <code>gshadow-sync</code> are real,
+          working <code>system-manager</code> modules with documented
+          options and usage &mdash; see the modules below. They are not a
+          demo; the pattern behind them runs daily on a real Arch/CachyOS
+          machine today.
+        </p>
+      </div>
+      <div class="step">
+        <div class="step-num">!</div>
+        <h3>Everything else is still not built</h3>
+        <p>
+          No <code>home-manager</code> base module, no CachyOS-specific
+          data patterns, no worked end-to-end example machine
+          configuration yet. This repository is being extracted from a
+          private configuration one module at a time, not delivered as a
+          finished tool.
+        </p>
+      </div>
+      <div class="step">
+        <div class="step-num">!</div>
+        <h3>Not a drop-in base yet</h3>
+        <p>
+          You can import and use the two landed modules on their own
+          today (see Usage in the README). What you cannot do yet is
+          point a whole Arch/CachyOS machine at nixarch and get a
+          complete declarative base &mdash; that's the rest of the
+          roadmap below.
+        </p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="features">
+  <div class="container">
+    <h2>What actually works today</h2>
+    <div class="feature-grid">
+      <div class="feature">
+        <h3>device-gids</h3>
+        <p>
+          Pins shared device groups (<code>render</code>,
+          <code>video</code>, and similar) to a caller-supplied gid map,
+          and keeps them there. A oneshot <code>groupmod</code> migrates
+          any pre-existing group to the requested gid &mdash; declaring a
+          gid alone isn't enough, since <code>userborn</code> only creates
+          missing groups at the declared gid and never renumbers an
+          existing one. Including <code>tty</code> in the map also enables
+          the devpts remount lockstep Arch needs to make the live
+          pseudo-terminal gid track the group you chose.
+        </p>
+      </div>
+      <div class="feature">
+        <h3>gshadow-sync</h3>
+        <p>
+          Heals <code>/etc/gshadow</code> after <code>userborn</code>
+          writes <code>/etc/group</code>: on Arch, <code>system-manager</code>
+          realises groups through <code>userborn</code>, which never
+          touches <code>/etc/gshadow</code>, so every group it creates
+          leaves the daily <code>shadow.service</code> hygiene check
+          permanently red. This module runs an idempotent
+          <code>grpconv</code> that only touches the file when the two
+          have actually diverged, and carries over to NixOS unchanged for
+          the same reason.
+        </p>
+      </div>
+      <div class="feature">
+        <h3>system-manager on Arch, for real</h3>
+        <p>
+          <code>system-manager</code> is young, and almost nobody has
+          published a serious, real-world configuration built on it for
+          an Arch-family distro. The two modules above are the start of a
+          worked, opinionated base instead of a toy demo &mdash; more
+          will land the same way, extracted from daily use rather than
+          written speculatively.
+        </p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="roadmap" class="install">
+  <div class="container">
+    <h2>Roadmap (planned, not yet built)</h2>
+    <div class="install-grid">
+      <div class="install-method">
+        <h3>More system-manager modules</h3>
+        <p>
+          Additional modules beyond <code>device-gids</code> and
+          <code>gshadow-sync</code>, extracted from the same real
+          Arch/CachyOS machine as they prove themselves in daily use.
+        </p>
+      </div>
+      <div class="install-method">
+        <h3>home-manager base module</h3>
+        <p>
+          A user-layer module extracted from real daily-driver dotfiles
+          and packages, generalized away from any one machine's specifics.
+        </p>
+      </div>
+      <div class="install-method">
+        <h3>CachyOS data patterns</h3>
+        <p>
+          A documented, data-driven way to express v3/znver repository
+          selection and kernel/scheduler choice, instead of one-off shell
+          scripts.
+        </p>
+      </div>
+    </div>
+    <p style="margin-top: var(--space-6); color: var(--text-dim);">
+      None of the above exists in this repository yet. This section will
+      be replaced with real install instructions once there is something
+      to install.
+    </p>
+  </div>
+</section>
+
+</main>
+
+<footer>
+  <div class="container">
+    <div class="footer-links">
+      <a href="https://github.com/julian-corbet/nixarch-corbet-ch">Source</a>
+      <a href="https://github.com/julian-corbet/nixarch-corbet-ch/issues">Issues</a>
+    </div>
+    <p>
+      <a href="https://github.com/julian-corbet/nixarch-corbet-ch/blob/main/LICENSE">MIT</a> &middot;
+      <a href="https://github.com/julian-corbet">Julian Corbet</a>
+    </p>
+  </div>
+</footer>
+
+</body>
+</html>
