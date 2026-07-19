@@ -23,6 +23,9 @@
       systemManagerModules = {
         gshadow-sync = ./modules/gshadow-sync.nix;
         device-gids = ./modules/device-gids.nix;
+        packages = ./modules/packages.nix;
+        foreign-service = ./modules/foreign-service.nix;
+        ai-workstation = ./profiles/ai-workstation.nix;
       };
       nixosModules = {
         # NixOS realises users with the same userborn as system-manager and
@@ -30,7 +33,10 @@
         # as-is — no NixOS-specific fork needed.
         gshadow-sync = ./modules/gshadow-sync.nix;
       };
-      homeManagerModules = { };
+      homeManagerModules = {
+        shell = ./home/shell.nix;
+        dev = ./home/dev.nix;
+      };
 
       formatter = forAllSystems (system: nixpkgs.legacyPackages.${system}.nixpkgs-fmt);
     };
