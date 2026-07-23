@@ -56,6 +56,31 @@ in
       default = [ ];
       description = "Escape hatch: extra official-repo packages appended to the computed nixarch.packages.pacman list.";
     };
+
+    polkitAgent = lib.mkOption {
+      type = lib.types.nullOr (lib.types.enum [ "polkit-kde-agent" "mate-polkit" ]);
+      default = "polkit-kde-agent";
+      description = ''
+        Polkit authentication agent, or null for none. `"mate-polkit"` ships an XDG autostart
+        `.desktop` entry pointing at `/usr/lib/mate-polkit/polkit-mate-authentication-agent-1` --
+        niri doesn't process XDG autostart, so it needs an explicit spawn-at-startup line (not
+        provided by this profile) if chosen. `"polkit-kde-agent"` pulls in `qt6ct` alongside it
+        for consistent Qt theming.
+      '';
+    };
+
+    shell = lib.mkOption {
+      type = lib.types.enum [ "waybar" "none" ];
+      default = "waybar";
+      description = ''
+        Bar/notification-daemon stack. `"waybar"` installs waybar+mako (the CachyOS-standard
+        pairing this profile has used since the mango-vs-niri decision). `"none"` omits both from
+        the pacman list -- for a host where a home-manager-managed nix shell (e.g. nixarch's own
+        `home/noctalia.nix`) owns the bar/tray/notifications instead; leaving mako's package
+        installed would let it still win the org.freedesktop.Notifications D-Bus race via its own
+        service-activation file, so it has to actually be absent, not just unspawned.
+      '';
+    };
   };
 
   config = lib.mkIf cfg.enable {
@@ -66,8 +91,6 @@ in
         "niri"
         "xwayland-satellite" # X11 app support; niri probes for this binary itself at startup and
                               # silently disables Xwayland integration (warns, doesn't fail) if absent
-        "waybar"
-        "mako"
         "fuzzel"
         "swayidle"
         "swaylock"
@@ -77,15 +100,16 @@ in
         "brightnessctl"
         "xdg-desktop-portal-gnome"
         "xdg-desktop-portal-gtk"
-        "polkit-kde-agent"
-        "qt6ct"
         "nwg-look"
         "adw-gtk-theme"
       ]
+      ++ lib.optionals (cfg.shell == "waybar") [ "waybar" "mako" ]
       ++ lib.optional (cfg.fileManager != null) cfg.fileManager
       ++ lib.optional (cfg.keyring == "gnome-keyring") "gnome-keyring"
       ++ lib.optional (cfg.keyring == "kwallet") "kwalletd6"
       ++ lib.optionals cfg.screenshots [ "grim" "slurp" ]
+      ++ lib.optionals (cfg.polkitAgent == "polkit-kde-agent") [ "polkit-kde-agent" "qt6ct" ]
+      ++ lib.optional (cfg.polkitAgent == "mate-polkit") "mate-polkit"
       ++ cfg.extraPacman
     );
   };
