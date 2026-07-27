@@ -29,7 +29,12 @@
         device-gids = ./modules/device-gids.nix;
         packages = ./modules/packages.nix;
         foreign-service = ./modules/foreign-service.nix;
-        ai-workstation = ./profiles/ai-workstation.nix;
+
+        # Detects the activated-but-never-registered generation -- the failure where `activate`
+        # succeeds, `register` dies on a missing nix-env, and the running system quietly has no
+        # GC root. Ships `nixarch-register` to fix it.
+        gcroot-guard = ./modules/gcroot-guard.nix;
+
 
         # The Arch half of nixdesktop: resolves the roles nixdesktop declares into real pacman
         # packages. Import alongside nixdesktop.systemManagerModules.niri-desktop, which
@@ -41,6 +46,9 @@
         # has the same /etc/gshadow blind spot, so this module carries over
         # as-is — no NixOS-specific fork needed.
         gshadow-sync = ./modules/gshadow-sync.nix;
+
+        # Only entry in this class, so it is trivially the default.
+        default = self.nixosModules.gshadow-sync;
       };
       homeManagerModules = {
         shell = ./home/shell.nix;
@@ -51,6 +59,23 @@
         # config. Shares its tables with modules/desktop-backend.nix via lib/desktop-roles.nix.
         desktop = ./home/desktop.nix;
       };
+
+      # The eval-time regression net in ./checks. It was written, committed and NOT reachable
+      # from any flake output, so `nix flake check` walked the module classes and the formatter
+      # and reported success without evaluating a single one of its assertions. A suite nothing
+      # runs is worse than no suite: it reads as coverage while providing none, and it silently
+      # stopped being true the moment a module changed under it.
+      #
+      # `nixpkgs` is passed explicitly rather than left to its `<nixpkgs>` default, which would
+      # resolve through NIX_PATH — an impurity that makes the result depend on the invoking
+      # machine's channels rather than this flake's lock.
+      checks = forAllSystems (system:
+        (import ./checks { nixpkgs = nixpkgs.outPath; }) // {
+          formatting = nixpkgs.legacyPackages.${system}.runCommand "nixarch-fmt-check" { } ''
+            ${nixpkgs.legacyPackages.${system}.nixpkgs-fmt}/bin/nixpkgs-fmt --check ${./.} \
+              > /dev/null && touch $out
+          '';
+        });
 
       formatter = forAllSystems (system: nixpkgs.legacyPackages.${system}.nixpkgs-fmt);
     };

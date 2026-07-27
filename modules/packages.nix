@@ -22,6 +22,28 @@
 # the box before `aur` is non-empty. Install it once, manually, the normal
 # AUR way, then hand this module the rest of the declarative work.
 #
+# THE SAME CIRCULARITY APPLIES TO THE PACKAGE SOURCE ITSELF, and it is worth
+# stating because it looks at first like something this module should manage.
+# The keyring, the mirrorlist and the pacman hooks are what make `pacman`
+# able to fetch and verify anything. This module RUNS pacman. So they cannot
+# be declared here in any meaningful sense: the mechanism that would install
+# them is the mechanism that requires them to already exist. On plain Arch
+# that is `archlinux-keyring` + `pacman-mirrorlist`; on a derivative it is
+# that distro's own (CachyOS: `cachyos-keyring`, `cachyos-mirrorlist` and the
+# v3/v4 microarchitecture variants, `cachyos-hooks`).
+#
+# They are a PRECONDITION, alongside nix and an AUR helper — not a package
+# list. What this module can do about them is refuse to delete them, which is
+# what `keep` is for; see its description.
+#
+# The distinction generalises: a distro also ships packages that CONFIGURE the
+# system rather than install software (on CachyOS, `cachyos-settings` ships
+# sysctls, systemd drop-ins, udev rules and a zram-generator config). Declaring
+# those changes nothing — they are already installed, and what matters is
+# knowing which knobs they pre-set so an explicit declaration is deliberate
+# rather than an accidental inheritance. That is documentation, not a package
+# list; see studies/ for a worked example.
+#
 # PRUNING IS OPT-IN AND DANGEROUS: `pruneUndeclared` actually removes
 # packages (`pacman -Rns`) that are explicitly installed but not in your
 # declared lists. pacman has no concept of "this was here before your
@@ -33,13 +55,61 @@
 { lib, pkgs, config, ... }:
 let
   cfg = config.nixarch.packages;
+  hostPaths = import ../lib/host-path.nix { inherit lib; };
+
+  # NON-OVERRIDABLE. Union'd into the prune keep-set regardless of what a consumer puts in
+  # `keep`, because `keep` is a plain listOf: a consumer who SETS it replaces the default
+  # outright rather than adding to it. That is the wrong failure mode for this particular
+  # content -- the hazard being guarded against is someone forgetting, and "you lose the
+  # protection at the exact moment you start customising" is the shape of guard that fails
+  # precisely when it is needed. Verified: a config setting `keep = [ "cachyos-keyring" ]`
+  # evaluates to exactly that one entry, with the default gone.
+  #
+  # These three are members of NEITHER `base` nor `base-devel` (checked on a real box), so
+  # nothing else in the floor covers them. Pruning them means `pacman -Rns pacman`: the
+  # reconciler deleting the tool it runs, on a machine that then cannot reinstall it.
+  archCriticalKeep = [ "pacman" "archlinux-keyring" "pacman-mirrorlist" ];
+
+  # The same guarantee, one distro layer down. A derivative serves its own repos from its own
+  # mirrorlists, signed by its own keyring, so the set above does not cover it — and because
+  # these packages are the PRECONDITION for fetching anything, a prune that removes them leaves
+  # a machine that cannot reinstall them. That is the one failure this module must never cause.
+  #
+  # ADDITIVE, not a replacement. Verified by reading /etc/pacman.conf on a live CachyOS box:
+  # `[core]`, `[extra]` and `[multilib]` all `Include = /etc/pacman.d/mirrorlist` — Arch's own,
+  # shipped by `pacman-mirrorlist` — while only the `[cachyos*]` repos use the CachyOS lists. A
+  # derivative therefore needs BOTH keyrings and BOTH mirrorlists, and an earlier version of
+  # this file's own documentation was wrong to say a derivative "replaces exactly these three".
+  #
+  # Deliberately narrow: only what pacman needs to FETCH AND VERIFY. `cachyos-settings`
+  # (sysctls, udev rules, a zram-generator config) and `cachyos-rate-mirrors` (ranks mirrors)
+  # are not preconditions — removing them changes how the system behaves, not whether the
+  # package manager works, and the header above already explains why declaring that class of
+  # package is documentation rather than a package list.
+  distroCriticalKeep = {
+    arch = [ ];
+    cachyos = [
+      "cachyos-keyring"
+      "cachyos-mirrorlist"
+      # The microarchitecture repos ([cachyos-v3], [cachyos-core-v3], ...) carry their own
+      # mirrorlists, and a v3/v4 box resolves most of its packages through them.
+      "cachyos-v3-mirrorlist"
+      "cachyos-v4-mirrorlist"
+      "cachyos-hooks"
+    ];
+  };
+
+  criticalKeep =
+    archCriticalKeep
+    ++ distroCriticalKeep.${cfg.distro}
+    ++ cfg.extraCriticalKeep;
 
   reconcile = pkgs.writeShellScript "nixarch-packages-reconcile" ''
     set -eu
 
     pacman_pkgs=(${lib.escapeShellArgs cfg.pacman})
     aur_pkgs=(${lib.escapeShellArgs cfg.aur})
-    keep_list=(${lib.escapeShellArgs cfg.keep})
+    keep_list=(${lib.escapeShellArgs (lib.unique (criticalKeep ++ cfg.keep))})
 
     # --- 1. official-repo packages -----------------------------------------
     if [ ''${#pacman_pkgs[@]} -gt 0 ]; then
@@ -152,6 +222,46 @@ in
       '';
     };
 
+    distro = lib.mkOption {
+      type = lib.types.enum (lib.attrNames distroCriticalKeep);
+      default = "arch";
+      example = "cachyos";
+      description = ''
+        Which Arch-family distribution this host runs. Selects the package-manager
+        floor that prune can never remove, on top of the Arch one.
+
+        Declared, never detected. This module is evaluated wherever the flake is
+        built, which is not necessarily the machine it targets, so probing
+        `/etc/os-release` would read the wrong host's identity — and the failure
+        would be silent: a wrong answer here removes protection rather than
+        raising an error.
+
+        An `enum` rather than a free string on purpose. A typo in a free-form
+        value would resolve to "no extra floor" and prune the keyring, which is
+        precisely the outcome this option exists to prevent; a typo in an enum
+        fails evaluation. For a derivative not listed here, leave this at `arch`
+        and use `extraCriticalKeep` — then send a patch adding it.
+      '';
+    };
+
+    extraCriticalKeep = lib.mkOption {
+      type = lib.types.listOf lib.types.str;
+      default = [ ];
+      example = [ "endeavouros-keyring" "endeavouros-mirrorlist" ];
+      description = ''
+        Additional names union'd into the non-overridable floor, for an
+        Arch derivative `distro` does not model yet.
+
+        Separate from `keep` because it inherits `keep`'s one weakness in
+        reverse: `keep` is a plain `listOf`, so setting it REPLACES the default,
+        and anything expressed there is lost the moment a consumer customises.
+        Entries here survive that, exactly as the built-in floor does.
+
+        Use it only for package-manager preconditions — a keyring, a mirrorlist,
+        a pacman hook. Ordinary "do not remove this" belongs in `keep`.
+      '';
+    };
+
     keep = lib.mkOption {
       type = lib.types.listOf lib.types.str;
       default = [ "base" "base-devel" ];
@@ -160,11 +270,50 @@ in
         `pruneUndeclared` is on — the safety floor. Entries are expanded as
         pacman groups first (`pacman -Sqg`); anything that isn't a known
         group is kept as a literal package name.
+
+        SETTING THIS REPLACES THE DEFAULT, it does not add to it — a plain
+        `listOf` works that way. So treat this as "the whole floor I want",
+        not "extras on top".
+
+        The one exception is deliberate: the package-manager floor is union'd in
+        unconditionally and cannot be removed from here, because a guard you lose
+        the moment you start customising is a guard that fails exactly when it is
+        needed. See `criticalKeep` at the top of this file, and read
+        `effectiveKeep` to see what prune will actually apply.
+
+        DERIVATIVE DISTROS ARE HANDLED BY `distro`, NOT HERE. Set
+        `distro = "cachyos"` and the derivative's keyring, mirrorlists and pacman
+        hooks join the floor on the same non-overridable terms. This used to be
+        the consumer's job via this option, which was the wrong place for it: a
+        floor expressed in a plain `listOf` disappears the moment a host sets that
+        list for some unrelated reason, and the packages in question are the
+        PRECONDITION for fetching anything — lose them and the machine cannot
+        reinstall them.
+
+        Note that a derivative ADDS to the Arch floor rather than replacing it.
+        On CachyOS, `[core]`, `[extra]` and `[multilib]` still resolve through
+        Arch's own `/etc/pacman.d/mirrorlist`; only the `[cachyos*]` repos use the
+        CachyOS lists. Both keyrings and both mirrorlists are load-bearing.
       '';
     };
   };
 
-  config = lib.mkIf cfg.enable {
+  # Computed, read-only: what prune will ACTUALLY refuse to remove. Exposed because `keep` alone
+  # does not tell you -- the package-manager set is union'd in by this module and survives any
+  # override. A consumer debugging "why was X removed / kept" should read this, not `keep`.
+  #
+  # No `default`, and defined unconditionally below: `readOnly` permits exactly one definition,
+  # and a default plus a `mkIf`-guarded definition counts as two.
+  options.nixarch.packages.effectiveKeep = lib.mkOption {
+    type = lib.types.listOf lib.types.str;
+    readOnly = true;
+    description = "The keep-set prune actually applies: `keep` plus the non-removable package-manager floor.";
+  };
+
+  config = lib.mkMerge [
+    { nixarch.packages.effectiveKeep = lib.unique (criticalKeep ++ cfg.keep); }
+
+    (lib.mkIf cfg.enable {
     systemd.services.nixarch-packages-reconcile = {
       description = "nixarch: converge the installed Arch/AUR package set to the declared list";
       # multi-user.target (not sysinit) so system-manager (re)runs this on a live
@@ -173,14 +322,15 @@ in
       wantedBy = [ "multi-user.target" ];
       # system-manager injects a nix-store-only PATH (no /usr/bin) into every unit
       # it declares, so `pacman`/`runuser` (and the coreutils the prune step uses)
-      # would not resolve on a real box. Force the normal host PATH — same fix the
-      # foreign-service module documents. These are all host tools by nature.
-      environment.PATH = lib.mkForce "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin";
+      # would not resolve on a real box. Force the normal host PATH; see
+      # lib/host-path.nix for why mkForce is the only thing that wins here.
+      environment.PATH = lib.mkForce hostPaths.hostPath;
       serviceConfig = {
         Type = "oneshot";
         RemainAfterExit = true;
         ExecStart = "${reconcile}";
       };
     };
-  };
+    })
+  ];
 }
