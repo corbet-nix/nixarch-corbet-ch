@@ -20,12 +20,19 @@
   # flake evaluation — reaching for it is what kept this suite unreachable from `flake check`.
   # The default preserves the standalone `nix-instantiate --eval` invocation documented below.
 , system ? builtins.currentSystem
+  # `lib.probeFact` (github:julian-corbet/nixhost-corbet-ch) -- device-gids.nix now takes this as
+  # a closed-over function argument (see its own header + flake.nix's input comment), so its
+  # checks need one too. Defaults to resolving a sibling checkout the same way `nixdesktop` above
+  # does for the standalone invocation; `flake.nix`'s own `checks` composition overrides this with
+  # the REAL locked `nixhost.lib.probeFact` from its own flake input.
+, probeFact ? (import (../../nixhost + "/lib/facts.nix") { lib = (import nixpkgs { inherit system; }).lib; }).probeFact
 }:
 let
   pkgs = import nixpkgs { inherit system; };
   lib = pkgs.lib;
   roles = import ../lib/desktop-roles.nix { inherit lib; };
   hostPaths = import ../lib/host-path.nix { inherit lib; };
+  deviceGidsModule = import ../modules/device-gids.nix { inherit probeFact; };
 
   # Stub of the surface only system-manager itself provides. `systemd.services` and
   # `users.groups` are deliberately typed as opaque `attrsOf attrs` (mergeOneOption), exactly the
@@ -39,6 +46,11 @@ let
       systemd.services = lib.mkOption { type = lib.types.attrsOf lib.types.attrs; default = { }; };
       environment.systemPackages = lib.mkOption { type = lib.types.listOf lib.types.package; default = [ ]; };
       users.groups = lib.mkOption { type = lib.types.attrsOf lib.types.attrs; default = { }; };
+      # A real system-manager/NixOS tree declares these itself (the assertions/warnings
+      # machinery); this hand-stubbed surface has to, too, now that device-gids.nix's own
+      # `probeFact` adoption writes to `config.warnings`.
+      warnings = lib.mkOption { type = lib.types.listOf lib.types.str; default = [ ]; };
+      assertions = lib.mkOption { type = lib.types.listOf lib.types.attrs; default = [ ]; };
     };
   };
 
@@ -153,9 +165,8 @@ let
 
     # THE SAME PROPERTY ONE DISTRO LAYER DOWN. A derivative serves its own repos from its own
     # mirrorlists signed by its own keyring; those packages are the precondition for fetching
-    # anything, so pruning them leaves a machine that cannot reinstall them. Before `distro`
-    # existed this was the consumer's job via `keep` -- which is the one place it could not
-    # safely live, because setting `keep` for any unrelated reason silently dropped it. Asserted
+    # anything, so pruning them leaves a machine that cannot reinstall them. `keep` alone cannot
+    # safely hold this: setting it for any unrelated reason would silently drop it. Asserted
     # against a config that does exactly that.
     (check "packages/prune-cannot-delete-a-derivative-package-manager"
       (builtins.all (p: lib.elem p pkgsCachyos.nixarch.packages.effectiveKeep)
@@ -207,7 +218,7 @@ let
   # device-gids (modules/device-gids.nix)
   # ═══════════════════════════════════════════════════════════════════════════════════════════
 
-  evalDeviceGids = extraConfig: evalMod [ ../modules/device-gids.nix extraConfig ];
+  evalDeviceGids = extraConfig: evalMod [ deviceGidsModule extraConfig ];
 
   gidsRendered = evalDeviceGids {
     nixarch.deviceGidsEnable = true;
@@ -226,15 +237,15 @@ let
     nixarch.deviceGids = { render = 501; };
   };
 
-  # A minimal stand-in for nixiam's own `options.nixiam.posix.groups` (modules/posix.nix) --
+  # A minimal stand-in for nixiam's own `options.nixiam.posix.deviceGroups` (modules/posix.nix) --
   # not a checkout of that repo, since nixarch takes it as neither a flake input nor an
   # import (see modules/device-gids.nix's header). What is under test here is only that
-  # device-gids.nix reads `config.nixiam.posix.groups` defensively and lets it become the
+  # device-gids.nix reads `config.nixiam.posix.deviceGroups` defensively and lets it become the
   # DEFAULT for `nixarch.deviceGids` -- the same shape nixiam's real option declares
   # (`attrsOf int`), stubbed the same way `systemManagerSurfaceStub` above stands in for
   # system-manager's own option surface.
-  nixiamGroupsStub = { lib, ... }: {
-    options.nixiam.posix.groups = lib.mkOption {
+  nixiamDeviceGroupsStub = { lib, ... }: {
+    options.nixiam.posix.deviceGroups = lib.mkOption {
       type = lib.types.attrsOf lib.types.int;
       default = { };
     };
@@ -247,9 +258,9 @@ let
     modules = [
       systemManagerSurfaceStub
       { _module.args.pkgs = pkgs; }
-      nixiamGroupsStub
-      ../modules/device-gids.nix
-      { nixarch.deviceGidsEnable = true; nixiam.posix.groups = { render = 400; tty = 403; }; }
+      nixiamDeviceGroupsStub
+      deviceGidsModule
+      { nixarch.deviceGidsEnable = true; nixiam.posix.deviceGroups = { render = 400; tty = 403; }; }
     ];
   }).config;
 
@@ -260,11 +271,11 @@ let
     modules = [
       systemManagerSurfaceStub
       { _module.args.pkgs = pkgs; }
-      nixiamGroupsStub
-      ../modules/device-gids.nix
+      nixiamDeviceGroupsStub
+      deviceGidsModule
       {
         nixarch.deviceGidsEnable = true;
-        nixiam.posix.groups = { render = 400; };
+        nixiam.posix.deviceGroups = { render = 400; };
         nixarch.deviceGids = { render = 999; };
       }
     ];
@@ -308,7 +319,7 @@ let
     # THE property this whole default exists for: a host that names no map of its own
     # inherits nixiam's cross-host table, including the `tty` entry driving the devpts
     # lockstep it would otherwise have had to also restate by hand.
-    (check "device-gids/default-inherits-nixiam-posix-groups"
+    (check "device-gids/default-inherits-nixiam-posix-device-groups"
       (gidsFromNixiam.nixarch.deviceGids == { render = 400; tty = 403; })
       "got: ${builtins.toJSON gidsFromNixiam.nixarch.deviceGids}")
 
