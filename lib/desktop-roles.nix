@@ -108,6 +108,30 @@ rec {
 
   osds.swayosd = [ "swayosd" ];
 
+  # The input substrate — a keyboard remapping daemon below the compositor, rewriting events at
+  # the evdev/uinput layer so its mappings hold in a TTY, in a display manager and in every
+  # compositor alike. See nixdesktop's own `input` option for the full role description.
+  #
+  # ON ARCH, INSTALLING IT IS MOST OF THE WORK, which is the usual asymmetry this file exists for.
+  # The package drops `/usr/bin/keyd`, the `keyd.service` unit and the udev rules into the one
+  # shared prefix everything already reads; nixdesktop's NixOS table can say none of that, because
+  # there the daemon comes from `services.keyd.enable` and the package alone yields only the client
+  # binaries. Same role, two genuinely different amounts of work, which is exactly the split the
+  # backend indirection is for.
+  #
+  # WHAT IT STILL DOES NOT DO HERE: start. `keyd.service` ships disabled, and the daemon reads
+  # `/etc/keyd/*.conf`, which this package does not create. Neither is nixdesktop's business — the
+  # role installs a mechanism and takes no position on which key becomes which. A consumer wanting
+  # it running enables the vendor unit through its own mechanism (nixarch's own
+  # modules/foreign-service.nix is the declarative surface for exactly that class of unit).
+  #
+  # Verified 2026-08-08, the three-source method modules/base-packages.nix documents: `pacman -Si
+  # keyd` resolves in an official repository (`extra` upstream, served as a `cachyos-extra-v3`
+  # rebuild on a v3 host — a rebuild of the Arch repo, not a derivative-only package),
+  # archlinux.org's package search returns one result in `extra`, and the AUR RPC returns zero. So
+  # it is genuinely repo, not AUR, and correctly absent from `aurOnly` below.
+  inputRemappers.keyd = [ "keyd" ];
+
   # ── Capability roles: booleans in `want`, package sets here ─────────────────────────────────
 
   capabilities = {
@@ -118,10 +142,33 @@ rec {
     screenshots = [ "grim" "slurp" ];
     clipboardHistory = [ "cliphist" "wl-clipboard" ];
     idleAndLock = [ "swayidle" "swaylock" ];
-    # niri declares a hard dependency on xdg-desktop-portal-impl, so SOME portal backend is
-    # mandatory. gtk is the general-purpose fallback; gnome supplies the screencast portal that
-    # gtk's does not, which is what screen sharing actually needs on wlroots-adjacent stacks.
-    portals = [ "xdg-desktop-portal-gnome" "xdg-desktop-portal-gtk" ];
+    # THE GENERAL BACKEND ONLY. Most Wayland compositors declare a hard dependency on some
+    # `xdg-desktop-portal-impl`, so one general-purpose backend is close to mandatory, and gtk is
+    # it: file chooser, settings, print, "open with".
+    #
+    # NO GNOME BACKEND, and the reason it used to be here is worth keeping because it is a plausible
+    # mistake to make twice. It was added to supply the screencast portal that gtk's does not — true
+    # as far as it goes, and the wrong package for it on every compositor this role table serves.
+    # `xdg-desktop-portal-gnome` implements Screenshot and ScreenCast against Mutter's own D-Bus
+    # API, so on a wlroots session it answers with a backend that cannot do the job. The right one
+    # is `xdg-desktop-portal-wlr`, which speaks `wlr-screencopy`/`wlr-export-dmabuf`, and it is
+    # deliberately NOT here: it is meaningless without a wlroots compositor, so it belongs to
+    # whichever module owns that compositor rather than to a general desktop capability. nixscroll's
+    # Arch plane declares it (`nixscroll.install.portal.enable`) along with the `portals.conf` that
+    # actually selects it (`nixscroll.portals.pin.enable`).
+    #
+    # IT NEVER SERVED ANYTHING HERE, which is a sharper reason to drop it than "redundant" and a
+    # duller one than "it was stealing capture". xdg-desktop-portal resolves an interface through a
+    # portals.conf, then through the deprecated `UseIn` key matched against XDG_CURRENT_DESKTOP,
+    # then through one last resort: `xdg-desktop-portal-gtk` SPECIFICALLY. A wlroots session sets no
+    # XDG_CURRENT_DESKTOP and matched no config file, so the GNOME backend was never a candidate for
+    # anything — it sat installed and inert, never even D-Bus-activated, while Screenshot and
+    # ScreenCast went unresolved and unexported because gtk implements neither.
+    #
+    # So it is dead weight, and dead weight that turns into a live wrong answer the moment anything
+    # puts `gnome` in XDG_CURRENT_DESKTOP, since gnome.portal claims both interfaces with
+    # `UseIn=gnome`. Dropping it costs nothing and closes that.
+    portals = [ "xdg-desktop-portal-gtk" ];
 
     # The Arch half of nixdesktop's `browsers` capability. A fixed PAIR rather than a
     # single-choice role like fileManager or polkitAgent: a desktop routinely wants both at once
@@ -133,6 +180,30 @@ rec {
     # `google-chrome` -- the former is the BSD-3-Clause build that needs no allowUnfree, and the
     # two are different programs, not two names for one.
     browsers = [ "firefox" "chromium" ];
+
+    # BOTH application-indicator libraries. See nixdesktop's own `appIndicators` option for the
+    # full account; the short version is that they ship different sonames
+    # (`libappindicator3.so.1` vs `libayatana-appindicator3.so.1`), so they are not substitutes
+    # and a desktop carrying only the fork loses the tray for everything still asking for the
+    # original name.
+    #
+    # BOTH ARE OFFICIAL-REPO, verified 2026-08-08 the three-source way modules/base-packages.nix
+    # documents: `pacman -Si` resolves each in an official repository (`extra` upstream; the fork
+    # is served as a `cachyos-extra-v3` rebuild on a v3 host, which is a rebuild of the Arch repo
+    # rather than a derivative-only package), archlinux.org returns one result in `extra` for each,
+    # and the AUR RPC returns zero for both. So neither belongs in `aurOnly` below.
+    appIndicators = [ "libappindicator" "libayatana-appindicator" ];
+
+    # A graphical duplicate/waste finder. The GUI has its OWN package name here -- the project
+    # also ships a headless `czkawka-cli`, which is a separate package and deliberately not
+    # declared: a terminal-first tool belongs to whichever repo owns the terminal, not to the
+    # desktop. nixdesktop's NixOS table needs no such distinction; one attribute there provides
+    # the GUI outright.
+    #
+    # AUR-ONLY UPSTREAM, LIFTED ON A DERIVATIVE -- see `aurOnly` and `archRepoOn` below for the
+    # verification and the mechanism. Named flatly here regardless: which channel a package comes
+    # from is a property of the package, not of the role, so the tables stay free of it.
+    duplicateFinder = [ "czkawka-gui" ];
 
     # ── fileManagerExtras ─────────────────────────────────────────────────────────────────────
     #
@@ -256,6 +327,54 @@ rec {
     # qt6ct already appears in the `polkit-kde-agent` entry above for its own unrelated reason;
     # `lib.unique` in `packagesFor` makes naming it twice free.
     theming = [ "nwg-look" "adw-gtk-theme" "qt6ct" ];
+
+    # Synthetic typing -- `wtype`, "xdotool type for wayland" in the package's own description.
+    # See nixdesktop's own `syntheticTyping` option for what the capability is for and for why it
+    # is NOT the same thing as the `input` role above it (that one is a remapping daemon BELOW the
+    # compositor; this is a client that injects new events through `virtual-keyboard-v1`).
+    #
+    # THE ONE ENTRY IN THIS FILE WHERE ARCH AND NIXOS ARE THE SAME AMOUNT OF WORK, which is worth
+    # stating because so few of them are: wtype is an unprivileged Wayland client, so the package is
+    # the whole mechanism on both platforms -- no daemon, no unit, no udev rule, and therefore no
+    # NixOS option that would have to substitute for one. The alternative implementation, ydotool,
+    # would NOT have been symmetric (it injects at uinput and needs a privileged daemon); nixdesktop's
+    # NixOS table names the same package for the same reason.
+    #
+    # OFFICIAL-REPO, verified 2026-08-08 the three-source way modules/base-packages.nix documents:
+    # `pacman -Si wtype` resolves on both live CachyOS hosts (`cachyos-extra-v3`, a rebuild of the
+    # Arch repo rather than a derivative-only package), archlinux.org returns one result in `extra`,
+    # and the AUR RPC returns zero. So it belongs in neither `aurOnly` nor `archRepoOn` below.
+    syntheticTyping = [ "wtype" ];
+
+    # General input automation -- `ydotool`, "generic command-line automation tool (no X!)" in the
+    # package's own description. See nixdesktop's own `inputAutomation` option for why this is a
+    # third role rather than a second `syntheticTyping` or another value of `input`: that one is a
+    # compositor client typing TEXT through `virtual-keyboard-v1`, this writes keys, pointer
+    # motion, buttons and scroll into `uinput`, and `input` above rewrites events that already
+    # exist rather than producing any.
+    #
+    # THE PACKAGE IS MOST OF THE MECHANISM HERE, WHICH IT IS NOT ON NIXOS -- the same asymmetry
+    # `inputRemappers.keyd` above already carries, and the reason the backend indirection exists at
+    # all. Arch's package installs `/usr/bin/ydotool` AND `/usr/bin/ydotoold`, a udev rule
+    # (`80-uinput.rules`: `KERNEL=="uinput", GROUP="input", MODE="0660"`) that makes `/dev/uinput`
+    # reachable by the `input` group, and a systemd USER unit for the daemon. nixpkgs ships the two
+    # binaries and the unit file and no rule at all, which is what `programs.ydotool.enable` is for
+    # over there.
+    #
+    # WHAT IT STILL DOES NOT DO HERE: start, and grant. `ydotool.service` ships disabled, exactly
+    # like `keyd.service` above, and nothing in this table enables a vendor unit -- a consumer
+    # wanting the daemon running uses its own mechanism (../modules/foreign-service.nix is the
+    # declarative surface for precisely that class of unit). The udev rule is a GROUP grant, not a
+    # blanket one: a user outside `input` still cannot open the device, and nothing here adds
+    # anyone to that group.
+    #
+    # OFFICIAL-REPO, verified 2026-08-08 the three-source way modules/base-packages.nix documents:
+    # `pacman -Si ydotool` resolves on both live CachyOS hosts (`cachyos-extra-v3`, a rebuild of
+    # the Arch repo rather than a derivative-only package), archlinux.org returns one result in
+    # `extra`, and the AUR RPC returns zero. So it belongs in neither `aurOnly` nor `archRepoOn`
+    # below. Both platforms are on 1.0.4, both URLs resolve to github.com/ReimuNotMoe/ydotool, and
+    # the command surface agrees exactly -- `ydotool` and `ydotoold` on each.
+    inputAutomation = [ "ydotool" ];
   };
 
   # The compositor plus what its own default keybinds shell out to. niri's stock media and
@@ -288,13 +407,91 @@ rec {
     "eww"
     # In the AUR only; see the `compositors.scroll` entry above for the full account.
     "sway-scroll"
+    # In the AUR only UPSTREAM -- but see `archRepoOn` immediately below, which lifts it back into
+    # the pacman transaction on a derivative whose own repository ships a prebuilt one.
+    "czkawka-gui"
+
+    # `char-white` -- an icon theme, and the one name in this list that is NOT in the AUR either.
+    # Verified 2026-08-08 the three-source way modules/base-packages.nix documents: `pacman -Si`
+    # resolves `Repository : cachyos` on both live hosts -- that derivative's OWN repository, not
+    # one of its `*-v3` rebuilds of an Arch one; archlinux.org's package search returns ZERO; and
+    # the AUR RPC returns zero for both an exact `info` query and a `search`. Upstream Arch has no
+    # source for it at all, which is the same shape as the six CachyOS repository packages in
+    # modules/base-packages.nix.
+    #
+    # SO WHY IS IT IN A LIST CALLED `aurOnly`? Because of what this list MECHANICALLY means, which
+    # is narrower than its name: it is what `partitionAur` below holds OUT of the pacman half. That
+    # is the only correct answer for a name plain Arch cannot resolve, and the reason is the one
+    # this list's own header gives -- `pacman -S` aborts the ENTIRE transaction on one unknown
+    # target, taking every other declared package on the host down with it, while an AUR helper
+    # handed a name it cannot find fails on that name alone and installs the rest. One of those two
+    # failures is recoverable and the other is a box that cannot converge at all. `archRepoOn`
+    # immediately below then lifts it back into the pacman half on the distro that genuinely
+    # carries it, which is where every real consumer of it is.
+    #
+    # The name is left as it is rather than generalised: `czkawka-gui` above really is AUR-only
+    # upstream, this one is nowhere upstream, and both want the same treatment -- so a rename would
+    # buy accuracy on one entry at the cost of churning a field two other repos' catalogues mirror.
+    # Stating the difference on the entry is cheaper and does not move anything.
+    "char-white"
   ];
 
-  # Partition a resolved package list into what `pacman -S` can take and what needs an AUR helper.
-  partitionAur = packages: {
-    repo = lib.filter (p: !(lib.elem p aurOnly)) packages;
-    aur = lib.filter (p: lib.elem p aurOnly) packages;
+  # ── Names that are AUR-only UPSTREAM but repo-carried on a derivative ────────────────────────
+  #
+  # The same fact `paru` has in modules/base-packages.nix, and the same field nixagent, nixmsg and
+  # nixgames each carry on their own catalogue entries: a package upstream Arch does not build,
+  # which a derivative chose to ship a prebuilt binary of. `aurOnly` above is the FLOOR -- correct
+  # for plain Arch, and the direction that cannot abort a pacman transaction, since an AUR helper
+  # happily installs a repo package but `pacman -S` on an AUR-only name kills the whole batch.
+  # This lifts a name off that floor, and only for a distro whose repository is known to carry it.
+  #
+  # Keyed by distro rather than expressed as a per-entry field, matching `aurOnly`'s own reasoning
+  # one paragraph up: which repository carries a package is a property of the PACKAGE, not of the
+  # role it happens to fill, and these tables are read by home/desktop.nix too.
+  #
+  # `czkawka-gui`, verified 2026-08-08 the three-source way modules/base-packages.nix documents:
+  # `pacman -Si czkawka-gui` on a live CachyOS box resolves `Repository : cachyos` -- that
+  # derivative's OWN repository, not one of its `*-v3` rebuilds of an Arch one; archlinux.org's
+  # package search returns ZERO results, so upstream Arch packages it nowhere; the AUR RPC returns
+  # one, which is where a plain Arch host gets it.
+  # `char-white`, verified the same three ways and in the same session, differs from czkawka-gui in
+  # one respect that does not change the mechanism: the AUR does not carry it either (see its own
+  # entry in `aurOnly` above). It is a CachyOS icon theme -- `/usr/share/icons/char-white/`, an
+  # ordinary freedesktop theme directory with an `index.theme`, which is why nixdesktop reaches it
+  # through `iconThemes` and not through any role table here. `Groups : cachyos`, `Architecture :
+  # any`, built from github.com/CachyOS/char-white.
+  #
+  # THE NEAR MISS THAT BELONGS IN NEITHER LIST, recorded here because it arrives through the same
+  # option and a careless application of the same method would put it in both. `breeze-icons` is
+  # the other icon theme the family's Arch hosts declare, and `pacman -Si` on a CachyOS box answers
+  # `Repository : cachyos-extra-v3` FIRST -- which reads like a derivative repository and is not
+  # one. It is that derivative's `x86_64_v3` REBUILD of Arch's own `extra` package: same upstream,
+  # same version, same name, recompiled for a newer baseline, and `pacman -Si` goes on to print the
+  # `extra` entry immediately below it. archlinux.org resolves it, so the plain-Arch floor is
+  # already right and there is nothing to lift. Adding it here would be actively wrong in the
+  # expensive direction -- an `aurOnly` entry to lift FROM would first have to be invented, and
+  # that entry would hold a perfectly resolvable package out of every plain-Arch host's pacman
+  # transaction and hand it to an AUR helper that would try to BUILD KDE Frameworks from source.
+  # The rule the two real entries share is what the first line of this block says: a name belongs
+  # here only when upstream Arch has NO source for it, never merely because a derivative also
+  # ships a copy.
+  archRepoOn = {
+    cachyos = [ "czkawka-gui" "char-white" ];
   };
+
+  # Partition a resolved package list into what `pacman -S` can take and what needs an AUR helper.
+  # Takes the host's declared distro (`nixarch.packages.distro`) so `archRepoOn` above can lift a
+  # name back into the pacman half; a caller that has no distro to offer passes "arch", which is
+  # the floor and is never wrong in the fatal direction.
+  partitionAur = distro: packages:
+    let
+      lifted = archRepoOn.${distro} or [ ];
+      fromAur = p: lib.elem p aurOnly && !(lib.elem p lifted);
+    in
+    {
+      repo = lib.filter (p: !(fromAur p)) packages;
+      aur = lib.filter fromAur packages;
+    };
 
   # ── Resolution ──────────────────────────────────────────────────────────────────────────────
 
@@ -319,8 +516,15 @@ rec {
       ++ resolve polkitAgents (want.polkitAgent or null)
       ++ resolve keyrings (want.keyring or null)
       ++ resolve osds (want.osd or null)
+      ++ resolve inputRemappers (want.input or null)
       ++ lib.optionals (want.launcher or null != null) [ want.launcher ]
       ++ lib.optionals (want.terminal or null != null) [ want.terminal ]
+      # Icon themes: free-form names passed through, exactly like `launcher`/`terminal` above and
+      # `extraComponents` below -- nixdesktop names no theme, so there is no table to look one up
+      # in. They still go through `partitionAur` in ../modules/desktop-backend.nix like every other
+      # name here, which is what lets a theme that only one derivative's repository carries be
+      # handled correctly rather than aborting a plain Arch host's whole pacman transaction.
+      ++ (want.iconThemes or [ ])
       ++ lib.concatLists (lib.mapAttrsToList
         (name: pkgs: lib.optionals (want.${name} or false) pkgs)
         capabilities)

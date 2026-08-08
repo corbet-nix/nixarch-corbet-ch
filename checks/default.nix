@@ -66,6 +66,30 @@ let
 
   check = name: ok: detail: { inherit name ok detail; };
 
+  # Character offset of the first occurrence of `needle` in `haystack`, or `null`. `lib.hasInfix`
+  # can say a construct is PRESENT in a generated script; some properties are about two constructs
+  # being present IN A PARTICULAR ORDER -- a guard that runs after the thing it guards is not a
+  # guard -- and that needs an offset to compare. Implemented by splitting rather than by walking
+  # the string one index at a time, which on a 15 kB script would recurse deeper than Nix's
+  # evaluator is comfortable with. `lib.splitString` escapes its separator, so needles carrying
+  # shell punctuation (`[`, `!`, `$`) are literal here, not patterns.
+  firstInfixIndex = needle: haystack:
+    let parts = lib.splitString needle haystack;
+    in if builtins.length parts < 2 then null else builtins.stringLength (builtins.head parts);
+
+  # The slice of `s` between the first occurrence of `from` and the first `to` after it, or `""`.
+  #
+  # WHY A TEXT CHECK NEEDS SCOPING AT ALL. These modules generate shell scripts that carry their
+  # own reasoning as comments, and a comment explaining a message necessarily uses the same words
+  # as the message. A bare `hasInfix "partial upgrade"` over the whole script therefore stays green
+  # after the sentence has been deleted from the operator-facing `echo`, because the comment above
+  # it still says the words. An assertion about what a particular MESSAGE says has to be scoped to
+  # that message; this is what scopes it.
+  infixBetween = from: to: s:
+    let head = lib.splitString from s;
+    in if builtins.length head < 2 then ""
+    else builtins.head (lib.splitString to (builtins.elemAt head 1));
+
   # Evaluate one or more nixarch modules against the stub above, plus whatever config a test
   # needs. `pkgs` is threaded in via `_module.args` because several modules call
   # `pkgs.writeShellScript`/`pkgs.writeShellApplication` directly (not via `config._module.args.pkgs`
@@ -159,6 +183,32 @@ let
   # `aurUser` left at its null default: the whole fallback branch is compiled OUT, not merely
   # unreachable -- `pkgsDeclared` already covers `aur = [ "yay" ]` with no `aurUser` set.
   noAurUserText = pkgsDeclared.nixarch.packages.reconcileScript.text;
+
+  # The generated reconcile script under each `syncDbPolicy`, read the same static-text way the
+  # AUR-isolation checks above read theirs. `syncDbPolicy` selects between three quite different
+  # scripts at EVAL time (the module renders only the branch a host chose), so "what does the
+  # default actually do" and "does any policy smuggle in a bare `pacman -Sy`" are both questions
+  # about text, answerable here without a build and without an Arch box.
+  syncPolicyText = policy: extra: (evalPackages {
+    nixarch.packages = {
+      enable = true;
+      pacman = [ "git" ];
+      aur = [ "yay" ];
+      aurUser = "julian";
+      syncDbPolicy = policy;
+    } // extra;
+  }).nixarch.packages.reconcileScript.text;
+
+  requireFreshText = syncPolicyText "require-fresh" { };
+  fullUpgradeText = syncPolicyText "full-upgrade" { };
+  ignoreText = syncPolicyText "ignore" { };
+  customMaxAgeText = syncPolicyText "require-fresh" { syncDbMaxAge = 3600; };
+
+  # Just the operator-facing abort, from the first word of the message to the `exit 1` that ends
+  # the block -- so an assertion about what the message SAYS cannot be satisfied by the comment
+  # that explains it. See `infixBetween`.
+  staleAbortMessage =
+    infixBetween "ABORTING -- pacman's sync databases are" "exit 1" requireFreshText;
 
   packagesChecks = [
     (check "packages/pacman-declared-round-trips"
@@ -337,15 +387,111 @@ let
         && lib.hasInfix "aurUser is null" noAurUserText)
       "reconcileScript.text (no aurUser) unexpectedly contains AUR-fallback logic")
 
-    # Scope check, not a regression net for step 1 itself: official-repo packages stay a bare,
-    # un-isolated single command, unlike AUR -- the repo IS the source, signed and mirrored by
-    # pacman, so it doesn't share AUR's exposure to a vendor rotating a pinned checksum URL out
-    # from under a stale PKGBUILD (see this step's header comment). If step 1 ever grows the same
-    # isolation, this check should change WITH it, deliberately, not by silent drift.
-    (check "packages/pacman-step-unchanged-bare-single-command"
+    # Step 1 covers the whole declared repository list in ONE pacman transaction -- unlike AUR, it
+    # is not split per package: the repo IS the source, signed and mirrored by pacman, so it does
+    # not share AUR's exposure to a vendor rotating a pinned checksum URL out from under a stale
+    # PKGBUILD (see that step's header comment). What it IS now is `if`-guarded rather than bare,
+    # so a failure can be diagnosed before it kills the script -- see the sync-database checks
+    # below for what that diagnosis has to say.
+    (check "packages/pacman-step-is-one-transaction-for-the-whole-list"
       (lib.hasInfix ''pacman -S --needed --noconfirm "''${assume_args[@]}" "''${pacman_pkgs[@]}"'' aurWithUserText
-        && !(lib.hasInfix ''if pacman -S --needed'' aurWithUserText))
-      "reconcileScript.text: step 1 (official-repo packages) no longer matches the expected bare, un-isolated shape")
+        && !(lib.hasInfix "for pkg in \"\${pacman_pkgs" aurWithUserText))
+      "reconcileScript.text: step 1 (official-repo packages) no longer resolves the declared list in a single transaction")
+
+    (check "packages/pacman-step-failure-is-if-guarded-not-bare"
+      (lib.hasInfix ''if pacman -S --needed --noconfirm'' aurWithUserText)
+      "reconcileScript.text: step 1 is not `if`-guarded, so a failing pacman kills the script before anything can name the cause")
+
+    # ── the sync database: a cache this reconciler used to trust without ever validating it ──
+    # A database days old names package file VERSIONS mirrors no longer carry, so every mirror
+    # 404s on a name nothing in the output connects back to the database. These checks pin the
+    # three things that keep that from being a mystery again: a policy surface, a pre-flight gate
+    # that only fires when a fetch would actually happen, and a post-failure diagnosis that runs
+    # on EVERY policy.
+
+    (check "packages/sync-db-policy-defaults-to-require-fresh"
+      (pkgsDefault.nixarch.packages.syncDbPolicy == "require-fresh")
+      "got: ${builtins.toJSON pkgsDefault.nixarch.packages.syncDbPolicy}")
+
+    (check "packages/sync-db-max-age-defaults-to-48h"
+      (pkgsDefault.nixarch.packages.syncDbMaxAge == 172800)
+      "got: ${builtins.toJSON pkgsDefault.nixarch.packages.syncDbMaxAge}")
+
+    # THE ONE THAT MUST NEVER GO GREEN BY ACCIDENT. `pacman -Sy` followed by installing is Arch's
+    # partial upgrade: new packages resolved against refreshed metadata, old libraries on disk,
+    # breakage that surfaces at runtime as missing shared objects rather than here. Whatever this
+    # module does about staleness, a bare `-Sy` is never it -- so the generated script is checked
+    # for the literal, under every policy, not just the default one.
+    (check "packages/reconcile-never-runs-a-bare-Sy"
+      (lib.all (t: !(lib.hasInfix "pacman -Sy " t) && !(lib.hasInfix "pacman -Sy\n" t))
+        [ requireFreshText fullUpgradeText ignoreText ])
+      "reconcileScript.text contains a bare `pacman -Sy` under at least one syncDbPolicy -- that is the partial-upgrade footgun, see nixarch.packages.syncDbPolicy")
+
+    # The gate is deliberately conditional on something actually being MISSING: `pacman -S
+    # --needed` over an already-installed set contacts no mirror, and that is the steady-state
+    # reconcile on every activation and every boot. A gate that fired there would fail runs that
+    # were never going to fail.
+    (check "packages/require-fresh-gates-only-when-a-package-is-missing"
+      (lib.hasInfix "missing=$(pacman -T --" requireFreshText
+        && lib.hasInfix ''if [ -n "$missing" ]; then'' requireFreshText)
+      "reconcileScript.text (require-fresh): the freshness gate is not conditional on `pacman -T` reporting an unsatisfied package")
+
+    (check "packages/require-fresh-aborts-before-installing"
+      (let
+        gateIdx = firstInfixIndex "ABORTING -- pacman's sync databases are" requireFreshText;
+        installIdx = firstInfixIndex "pacman -S --needed --noconfirm" requireFreshText;
+      in gateIdx != null && installIdx != null && gateIdx < installIdx)
+      "reconcileScript.text (require-fresh): the staleness abort does not precede the install -- it has to run BEFORE pacman touches a mirror, not after")
+
+    # Scoped to the abort MESSAGE, not the whole script: the script's own comments explain the same
+    # thing in the same words, so an unscoped `hasInfix` would stay green with the operator-facing
+    # sentences deleted. See `infixBetween`.
+    (check "packages/require-fresh-abort-names-staleness-and-the-fix"
+      (let m = staleAbortMessage; in
+        lib.hasInfix "mirrors no longer carry" m
+        && lib.hasInfix "404" m
+        && lib.hasInfix "pacman -Syu" m
+        && lib.hasInfix "partial upgrade" m
+        && lib.hasInfix "syncDbMaxAge" m)
+      "the staleness abort message does not name stale metadata, the 404 symptom, the `pacman -Syu` fix, the `-Sy` trap and the knob. got: ${builtins.toJSON staleAbortMessage}")
+
+    (check "packages/require-fresh-threads-the-configured-max-age"
+      (lib.hasInfix "-gt 3600" customMaxAgeText && !(lib.hasInfix "-gt 172800" customMaxAgeText))
+      "reconcileScript.text: syncDbMaxAge = 3600 did not reach the generated comparison")
+
+    (check "packages/full-upgrade-runs-syu-and-says-so"
+      (lib.hasInfix "pacman -Syu --noconfirm" fullUpgradeText
+        && lib.hasInfix "FULL SYSTEM UPGRADE" fullUpgradeText)
+      "reconcileScript.text (full-upgrade): no `pacman -Syu --noconfirm`, or it does not announce itself as a full system upgrade")
+
+    # Positive control for the two above: the default policy must NOT quietly upgrade the box.
+    (check "packages/require-fresh-never-upgrades-the-host"
+      (!(lib.hasInfix "pacman -Syu --noconfirm" requireFreshText))
+      "reconcileScript.text (require-fresh): the default policy runs a full system upgrade, which it must never do")
+
+    (check "packages/ignore-drops-the-gate-but-keeps-the-diagnosis"
+      (!(lib.hasInfix "ABORTING -- pacman's sync databases are" ignoreText)
+        && lib.hasInfix "If the errors above are 404s" ignoreText)
+      "reconcileScript.text (ignore): expected no pre-flight gate but a retained post-failure diagnosis")
+
+    # The layer that can never false-alarm: whatever the policy, a failed repository transaction
+    # reports how old the databases actually are. The threshold above is a heuristic; this is not.
+    (check "packages/install-failure-reports-the-database-age-on-every-policy"
+      (lib.all (t: lib.hasInfix "If the errors above are 404s" t && lib.hasInfix "newest .db under" t)
+        [ requireFreshText fullUpgradeText ignoreText ])
+      "reconcileScript.text: a failed step-1 transaction does not report the sync-database age under every syncDbPolicy")
+
+    (check "packages/install-failure-fails-the-unit"
+      (lib.hasInfix "WARNING pacman -S FAILED" requireFreshText
+        && lib.hasInfix "reconcile_failed=1" requireFreshText)
+      "reconcileScript.text: a failed step-1 transaction is not tracked into the non-zero exit at step 5")
+
+    # The age is read from pacman's own DBPath, and from the NEWEST database. A quiet repository
+    # can go days without a revision, so taking the oldest would report every host as stale.
+    (check "packages/database-age-comes-from-pacman-conf-dbpath"
+      (lib.hasInfix "pacman-conf DBPath" requireFreshText
+        && lib.hasInfix "newest_sync_db_mtime" requireFreshText)
+      "reconcileScript.text: the database age is not read from pacman's own DBPath via a newest-mtime helper")
   ];
 
   # ═══════════════════════════════════════════════════════════════════════════════════════════
@@ -386,6 +532,36 @@ let
       (lib.elem "paru" basePkgsCachyos.nixarch.packages.pacman
         && !(lib.elem "paru" basePkgsCachyos.nixarch.packages.aur))
       "pacman: ${builtins.toJSON basePkgsCachyos.nixarch.packages.pacman}, aur: ${builtins.toJSON basePkgsCachyos.nixarch.packages.aur}")
+
+    # ── The CachyOS repository layer (2026-08-08) ────────────────────────────────────────────
+    #
+    # BOTH DIRECTIONS MATTER, and the absent one matters more. These six names exist ONLY in
+    # CachyOS's own repositories -- zero results on archlinux.org, zero on the AUR RPC -- so on a
+    # plain Arch host they are not "a package from the wrong channel", they are an unknown target,
+    # and `pacman -S` aborts the ENTIRE transaction on one of those. A regression that leaked any
+    # of them onto the arch floor would therefore break every OTHER declared package on that host
+    # too, which is exactly the failure this module's `distro` gate exists to make impossible.
+    (check "base-packages/cachyos-repo-layer-absent-on-plain-arch-floor"
+      (builtins.all (p: !(lib.elem p basePkgsArchDefault.nixarch.packages.pacman))
+        [ "cachyos-keyring" "cachyos-mirrorlist" "cachyos-v3-mirrorlist" "cachyos-v4-mirrorlist"
+          "cachyos-rate-mirrors" "cachyos-hooks" ])
+      "pacman: ${builtins.toJSON basePkgsArchDefault.nixarch.packages.pacman}")
+
+    # ... and never smuggled into `aur` as a "safe" fallback either: there is no AUR package by
+    # any of these names, so an AUR helper would fail on them just as hard, only later and per
+    # package instead of up front.
+    (check "base-packages/cachyos-repo-layer-never-lands-in-aur"
+      (builtins.all (p: !(lib.elem p (basePkgsArchDefault.nixarch.packages.aur
+        ++ basePkgsCachyos.nixarch.packages.aur)))
+        [ "cachyos-keyring" "cachyos-mirrorlist" "cachyos-v3-mirrorlist" "cachyos-v4-mirrorlist"
+          "cachyos-rate-mirrors" "cachyos-hooks" ])
+      "arch aur: ${builtins.toJSON basePkgsArchDefault.nixarch.packages.aur}, cachyos aur: ${builtins.toJSON basePkgsCachyos.nixarch.packages.aur}")
+
+    (check "base-packages/cachyos-repo-layer-present-on-cachyos-floor"
+      (builtins.all (p: lib.elem p basePkgsCachyos.nixarch.packages.pacman)
+        [ "cachyos-keyring" "cachyos-mirrorlist" "cachyos-v3-mirrorlist" "cachyos-v4-mirrorlist"
+          "cachyos-rate-mirrors" "cachyos-hooks" ])
+      "pacman: ${builtins.toJSON basePkgsCachyos.nixarch.packages.pacman}")
 
     # The uniform four stay in `pacman` on the cachyos floor too -- the split is scoped to `paru`
     # alone, not a wholesale re-evaluation of the rest of this module's list.
@@ -644,6 +820,11 @@ let
       enable = lib.mkEnableOption "stub";
       pacman = lib.mkOption { type = lib.types.listOf lib.types.str; default = [ ]; };
       aur = lib.mkOption { type = lib.types.listOf lib.types.str; default = [ ]; };
+      # `distro` stubbed here (2026-08-08) because modules/desktop-backend.nix now reads it to
+      # feed `partitionAur`'s `archRepoOn` lift. Same default as the real option in
+      # ../modules/packages.nix -- "arch", the floor -- so a fixture that says nothing gets the
+      # answer that cannot abort a pacman transaction, exactly as a real host would.
+      distro = lib.mkOption { type = lib.types.str; default = "arch"; };
     };
   };
 
@@ -712,6 +893,83 @@ let
   };
   pacmanOo7 = desktopOo7.nixarch.packages.pacman;
 
+  # The input substrate. A single-choice role defaulting to null, so BOTH directions are worth
+  # proving: an unfilled role must add nothing (the default every existing consumer already
+  # evaluates, where a regression would silently install a daemon nobody asked for), and a filled
+  # one must resolve through the table rather than through `resolve`'s bare-name fallthrough --
+  # which would happen to produce the same string here, and would therefore hide a missing table
+  # entry until some future role name stopped matching its package name.
+  desktopInputKeyd = evalDesktopBackend {
+    nixarch.packages.enable = true;
+    nixarch.desktopBackend.enable = true;
+    nixdesktop.desktop = { enable = true; compositor = "niri"; input = "keyd"; };
+  };
+  pacmanInputKeyd = desktopInputKeyd.nixarch.packages.pacman;
+
+  # `duplicateFinder` -- the one role today whose package is AUR-only UPSTREAM and repo-carried on
+  # a derivative, so it is the live proof that `archRepoOn`/`partitionAur` actually lift rather
+  # than merely being written down. Evaluated on BOTH distro answers: testing one would leave half
+  # the resolution unproven, and the two halves fail in opposite directions -- a missed lift only
+  # costs a needless source build, while a WRONG lift puts an unresolvable name in the pacman list
+  # and kills the whole desktop transaction.
+  pacmanAppIndicators = (evalDesktopBackend {
+    nixarch.packages.enable = true;
+    nixarch.desktopBackend.enable = true;
+    nixdesktop.desktop = { enable = true; compositor = "niri"; appIndicators = true; };
+  }).nixarch.packages.pacman;
+
+  desktopDupArch = evalDesktopBackend {
+    nixarch.packages.enable = true;
+    nixarch.desktopBackend.enable = true;
+    nixdesktop.desktop = { enable = true; compositor = "niri"; duplicateFinder = true; };
+  };
+  desktopDupCachyos = evalDesktopBackend {
+    nixarch.packages = { enable = true; distro = "cachyos"; };
+    nixarch.desktopBackend.enable = true;
+    nixdesktop.desktop = { enable = true; compositor = "niri"; duplicateFinder = true; };
+  };
+
+  # `syntheticTyping` -- an official-repo capability, so the interesting direction is that it stays
+  # out of the AUR partition and out of an unfilled host's list entirely.
+  desktopTyping = evalDesktopBackend {
+    nixarch.packages.enable = true;
+    nixarch.desktopBackend.enable = true;
+    nixdesktop.desktop = { enable = true; compositor = "niri"; syntheticTyping = true; };
+  };
+
+  # `inputAutomation` -- likewise official-repo, and the fixture exists for a second reason beyond
+  # the partition: this capability and `syntheticTyping` above are the two that a careless edit
+  # would merge, so each has to be shown reaching its own package and not the other's.
+  desktopAutomation = evalDesktopBackend {
+    nixarch.packages.enable = true;
+    nixarch.desktopBackend.enable = true;
+    nixdesktop.desktop = { enable = true; compositor = "niri"; inputAutomation = true; };
+  };
+
+  # `iconThemes` -- free-form names with NO table entry, so these fixtures prove two separate
+  # things at once: that the pass-through reaches the reconciler at all, and that a name in
+  # `archRepoOn` is still partitioned correctly when it arrives that way rather than out of a role
+  # table.
+  #
+  # THE PAIR IS DELIBERATE, AND BOTH HALVES ARE REAL NAMES rather than one real name and a filler.
+  # They are the two shapes an icon theme comes in, and a fixture carrying only one of them would
+  # prove only half the partition. `char-white` is nowhere on upstream Arch and in CachyOS's own
+  # repository, so it must be held out of the plain-Arch pacman list and lifted back on the
+  # derivative. `breeze-icons` is an ordinary `extra` package on upstream Arch (and a `*-v3` rebuild
+  # of that same package on CachyOS, which is not a different source and needs no entry anywhere),
+  # so it must pass straight through on BOTH distros and must never acquire a special case just by
+  # travelling next to a name that has one.
+  desktopIconsArch = evalDesktopBackend {
+    nixarch.packages.enable = true;
+    nixarch.desktopBackend.enable = true;
+    nixdesktop.desktop = { enable = true; compositor = "niri"; iconThemes = [ "char-white" "breeze-icons" ]; };
+  };
+  desktopIconsCachyos = evalDesktopBackend {
+    nixarch.packages = { enable = true; distro = "cachyos"; };
+    nixarch.desktopBackend.enable = true;
+    nixdesktop.desktop = { enable = true; compositor = "niri"; iconThemes = [ "char-white" "breeze-icons" ]; };
+  };
+
   # Gated on a nixdesktop checkout being reachable. nixarch deliberately does NOT take nixdesktop
   # as a flake input -- the family contract's R4 is that modules couple by option value, never by
   # dependency edge, and this backend reads `nixdesktop.want` precisely so no edge is needed. That
@@ -727,6 +985,131 @@ let
       (lib.elem "mate-polkit" pacmanDefault)
       "pacman: ${builtins.toJSON pacmanDefault}")
 
+    (check "desktop-backend/input-role-unfilled-installs-no-remapper"
+      (!lib.elem "keyd" pacmanDefault)
+      "pacman: ${builtins.toJSON pacmanDefault}")
+
+    (check "desktop-backend/input-role-resolved-to-keyd"
+      (lib.elem "keyd" pacmanInputKeyd)
+      "pacman: ${builtins.toJSON pacmanInputKeyd}")
+
+    # keyd is an official-repo package, so it must not land in the AUR partition -- an AUR name
+    # in the pacman list is the failure this backend's whole `partitionAur` split exists to stop.
+    (check "desktop-backend/input-role-does-not-reach-the-aur-partition"
+      (!lib.elem "keyd" desktopInputKeyd.nixarch.packages.aur)
+      "aur: ${builtins.toJSON desktopInputKeyd.nixarch.packages.aur}")
+
+    # BOTH indicator libraries, never one. They ship different sonames, so a regression that
+    # dropped the legacy half would look like a tidy-up and silently cost the tray for every
+    # consumer still asking for the original name -- with no error anywhere, since these are
+    # dlopened rather than linked.
+    (check "desktop-backend/app-indicators-resolves-to-both-libraries"
+      (lib.elem "libappindicator" pacmanAppIndicators
+        && lib.elem "libayatana-appindicator" pacmanAppIndicators)
+      "pacman: ${builtins.toJSON pacmanAppIndicators}")
+
+    (check "desktop-backend/app-indicators-unfilled-installs-neither"
+      (!lib.elem "libappindicator" pacmanDefault
+        && !lib.elem "libayatana-appindicator" pacmanDefault)
+      "pacman: ${builtins.toJSON pacmanDefault}")
+
+    (check "desktop-backend/duplicate-finder-unfilled-installs-nothing"
+      (!lib.elem "czkawka-gui" pacmanDefault
+        && !lib.elem "czkawka-gui" desktopDefault.nixarch.packages.aur)
+      "pacman: ${builtins.toJSON pacmanDefault}, aur: ${builtins.toJSON desktopDefault.nixarch.packages.aur}")
+
+    # On the plain-Arch floor the name goes through the AUR helper, because upstream Arch packages
+    # it nowhere -- and it must NOT appear in the pacman list, which is the fatal direction.
+    (check "desktop-backend/duplicate-finder-is-aur-on-the-plain-arch-floor"
+      (lib.elem "czkawka-gui" desktopDupArch.nixarch.packages.aur
+        && !lib.elem "czkawka-gui" desktopDupArch.nixarch.packages.pacman)
+      "pacman: ${builtins.toJSON desktopDupArch.nixarch.packages.pacman}, aur: ${builtins.toJSON desktopDupArch.nixarch.packages.aur}")
+
+    # THE LIFT. On a distro whose own repository ships a prebuilt one, it moves to the pacman
+    # transaction and must not linger in `aur` as well -- a name in both lists means the helper
+    # rebuilds from source something the repo already provides.
+    (check "desktop-backend/duplicate-finder-lifts-to-pacman-on-cachyos"
+      (lib.elem "czkawka-gui" desktopDupCachyos.nixarch.packages.pacman
+        && !lib.elem "czkawka-gui" desktopDupCachyos.nixarch.packages.aur)
+      "pacman: ${builtins.toJSON desktopDupCachyos.nixarch.packages.pacman}, aur: ${builtins.toJSON desktopDupCachyos.nixarch.packages.aur}")
+
+    # The lift is SCOPED to the entry that names it, not "everything AUR becomes repo on cachyos".
+    # eww carries no archRepoOn, and a regression collapsing the two would put an unresolvable
+    # name in the pacman list on every CachyOS desktop.
+    (check "desktop-backend/archrepoon-does-not-lift-every-aur-name-on-that-distro"
+      (lib.elem "eww" (evalDesktopBackend {
+        nixarch.packages = { enable = true; distro = "cachyos"; };
+        nixarch.desktopBackend.enable = true;
+        nixdesktop.desktop = { enable = true; compositor = "niri"; bar = "eww"; };
+      }).nixarch.packages.aur)
+      "eww must stay in the AUR partition on cachyos -- it carries no archRepoOn entry")
+
+    # Synthetic typing. Both directions, like every other capability here: an unfilled role must
+    # not put a keystroke injector on a host that never asked for one, and a filled one must reach
+    # the PACMAN half -- `wtype` is official-repo, and a regression routing it through the AUR
+    # helper would rebuild from source something the repos already carry.
+    (check "desktop-backend/synthetic-typing-unfilled-installs-nothing"
+      (!lib.elem "wtype" pacmanDefault && !lib.elem "wtype" desktopDefault.nixarch.packages.aur)
+      "pacman: ${builtins.toJSON pacmanDefault}, aur: ${builtins.toJSON desktopDefault.nixarch.packages.aur}")
+
+    (check "desktop-backend/synthetic-typing-resolves-to-the-repo-package"
+      (lib.elem "wtype" desktopTyping.nixarch.packages.pacman
+        && !lib.elem "wtype" desktopTyping.nixarch.packages.aur)
+      "pacman: ${builtins.toJSON desktopTyping.nixarch.packages.pacman}, aur: ${builtins.toJSON desktopTyping.nixarch.packages.aur}")
+
+    # Input automation, the same two directions -- `ydotool` is official-repo too, so an AUR
+    # partition here would mean rebuilding from source what `extra` already ships.
+    (check "desktop-backend/input-automation-unfilled-installs-nothing"
+      (!lib.elem "ydotool" pacmanDefault && !lib.elem "ydotool" desktopDefault.nixarch.packages.aur)
+      "pacman: ${builtins.toJSON pacmanDefault}, aur: ${builtins.toJSON desktopDefault.nixarch.packages.aur}")
+
+    (check "desktop-backend/input-automation-resolves-to-the-repo-package"
+      (lib.elem "ydotool" desktopAutomation.nixarch.packages.pacman
+        && !lib.elem "ydotool" desktopAutomation.nixarch.packages.aur)
+      "pacman: ${builtins.toJSON desktopAutomation.nixarch.packages.pacman}, aur: ${builtins.toJSON desktopAutomation.nixarch.packages.aur}")
+
+    # The two capabilities that are about keys and are not each other. Each must reach its own
+    # package and neither the other's -- the assertion that catches a merge of the two roles.
+    (check "desktop-backend/input-automation-and-synthetic-typing-stay-separate"
+      (!lib.elem "ydotool" desktopTyping.nixarch.packages.pacman
+        && !lib.elem "wtype" desktopAutomation.nixarch.packages.pacman
+        && !lib.elem "keyd" desktopAutomation.nixarch.packages.pacman)
+      "typing: ${builtins.toJSON desktopTyping.nixarch.packages.pacman}, automation: ${builtins.toJSON desktopAutomation.nixarch.packages.pacman}")
+
+    # Icon themes, which reach this backend through `resolve`'s free-form path rather than a table.
+    # An empty list must produce nothing at all -- the default every existing consumer evaluates.
+    (check "desktop-backend/icon-themes-unfilled-installs-nothing"
+      (!lib.elem "char-white" pacmanDefault && !lib.elem "char-white" desktopDefault.nixarch.packages.aur)
+      "pacman: ${builtins.toJSON pacmanDefault}, aur: ${builtins.toJSON desktopDefault.nixarch.packages.aur}")
+
+    # An ordinary theme name passes straight through to the pacman half on both distros: nothing
+    # about being an icon theme routes a name anywhere special, and nothing about sharing a list
+    # with a derivative-only name rubs off on it either. `breeze-icons` is in upstream `extra`, so
+    # the plain-Arch floor is already correct for it and there is nothing for `archRepoOn` to lift.
+    (check "desktop-backend/icon-themes-pass-through-to-the-reconciler"
+      (lib.elem "breeze-icons" desktopIconsArch.nixarch.packages.pacman
+        && lib.elem "breeze-icons" desktopIconsCachyos.nixarch.packages.pacman
+        && !lib.elem "breeze-icons" desktopIconsArch.nixarch.packages.aur
+        && !lib.elem "breeze-icons" desktopIconsCachyos.nixarch.packages.aur)
+      "arch pacman: ${builtins.toJSON desktopIconsArch.nixarch.packages.pacman}")
+
+    # THE FATAL DIRECTION for this option. `char-white` exists in no upstream Arch repository and
+    # in no AUR package either, so on the plain-Arch floor it must be held OUT of the pacman list:
+    # one unresolvable target there aborts the entire transaction and takes every other declared
+    # package down with it, where an AUR helper handed a name it cannot find fails on that name
+    # alone. This is what `aurOnly` buys for a name that is not, literally, in the AUR.
+    (check "desktop-backend/cachyos-only-icon-theme-stays-out-of-the-plain-arch-pacman-list"
+      (!lib.elem "char-white" desktopIconsArch.nixarch.packages.pacman
+        && lib.elem "char-white" desktopIconsArch.nixarch.packages.aur)
+      "pacman: ${builtins.toJSON desktopIconsArch.nixarch.packages.pacman}, aur: ${builtins.toJSON desktopIconsArch.nixarch.packages.aur}")
+
+    # ...and the lift puts it back where it actually lives on the distro that carries it, without
+    # leaving a copy in `aur` for the helper to rebuild.
+    (check "desktop-backend/cachyos-only-icon-theme-lifts-to-pacman-on-cachyos"
+      (lib.elem "char-white" desktopIconsCachyos.nixarch.packages.pacman
+        && !lib.elem "char-white" desktopIconsCachyos.nixarch.packages.aur)
+      "pacman: ${builtins.toJSON desktopIconsCachyos.nixarch.packages.pacman}, aur: ${builtins.toJSON desktopIconsCachyos.nixarch.packages.aur}")
+
     (check "desktop-backend/compositor-role-resolved"
       (lib.elem "niri" pacmanDefault && lib.elem "brightnessctl" pacmanDefault && lib.elem "playerctl" pacmanDefault)
       "pacman: ${builtins.toJSON pacmanDefault}")
@@ -736,7 +1119,15 @@ let
         && lib.elem "swayidle" pacmanDefault && lib.elem "swaylock" pacmanDefault
         && lib.elem "cliphist" pacmanDefault && lib.elem "wl-clipboard" pacmanDefault
         && lib.elem "xwayland-satellite" pacmanDefault
-        && lib.elem "xdg-desktop-portal-gnome" pacmanDefault && lib.elem "xdg-desktop-portal-gtk" pacmanDefault)
+        && lib.elem "xdg-desktop-portal-gtk" pacmanDefault)
+      "pacman: ${builtins.toJSON pacmanDefault}")
+
+    # The GNOME portal backend must NOT come back. It implements Screenshot and ScreenCast against
+    # Mutter, which is not running on the compositors this role table serves, and its `UseIn=gnome`
+    # makes it a candidate for both the moment anything puts `gnome` in XDG_CURRENT_DESKTOP. See
+    # lib/desktop-roles.nix's `portals` entry.
+    (check "desktop-backend/no-gnome-portal-backend"
+      (!(lib.elem "xdg-desktop-portal-gnome" pacmanDefault))
       "pacman: ${builtins.toJSON pacmanDefault}")
 
     (check "desktop-backend/extra-pacman-applied"
@@ -1037,7 +1428,133 @@ let
   ];
 
   # ═══════════════════════════════════════════════════════════════════════════════════════════
-  # logrotate (modules/logrotate.nix) -- package + a declaratively-enabled foreign timer +
+  # cachyos-tools (modules/cachyos-tools.nix) -- four independently-switchable CachyOS-only
+  # packages. The properties that matter are INDEPENDENCE (no option drags in another) and the
+  # DISTRO GATE (none of these names exists in upstream Arch or the AUR, so leaking one onto a
+  # non-CachyOS host would abort that host's whole pacman transaction, not merely install the
+  # wrong thing). Both distro answers are exercised, for the same reason nixmsg's own
+  # archRepoOn suite gives: testing one would leave half the resolution unproven.
+  # ═══════════════════════════════════════════════════════════════════════════════════════════
+
+  evalCachyosTools = extraConfig:
+    evalMod [ ../modules/cachyos-tools.nix ../modules/packages.nix extraConfig ];
+
+  cachyToolsDefault = evalCachyosTools { nixarch.packages.distro = "cachyos"; };
+  cachyToolsAll = evalCachyosTools {
+    nixarch.packages.distro = "cachyos";
+    nixarch.cachyosTools = {
+      cachyUpdate.enable = true;
+      cachyosHello.enable = true;
+      cachyosKernelManager.enable = true;
+      cachyosPackageinstaller.enable = true;
+    };
+  };
+  cachyToolsOnlyUpdate = evalCachyosTools {
+    nixarch.packages.distro = "cachyos";
+    nixarch.cachyosTools.cachyUpdate.enable = true;
+  };
+  # Enabled on the plain-Arch floor: the package must NOT be emitted, and the assertion must fire.
+  cachyToolsWrongDistro = evalCachyosTools {
+    nixarch.cachyosTools.cachyosHello.enable = true;
+  };
+  cachyToolsWithHostList = evalCachyosTools {
+    nixarch.packages.distro = "cachyos";
+    nixarch.cachyosTools.cachyUpdate.enable = true;
+    nixarch.packages.pacman = [ "git" ];
+  };
+
+  cachyosToolsChecks = [
+    (check "cachyos-tools/all-four-disabled-by-default"
+      (cachyToolsDefault.nixarch.packages.pacman == [ ])
+      "got: ${builtins.toJSON cachyToolsDefault.nixarch.packages.pacman}")
+
+    (check "cachyos-tools/every-option-enabled-yields-every-package"
+      (builtins.all (p: lib.elem p cachyToolsAll.nixarch.packages.pacman)
+        [ "cachy-update" "cachyos-hello" "cachyos-kernel-manager" "cachyos-packageinstaller" ])
+      "got: ${builtins.toJSON cachyToolsAll.nixarch.packages.pacman}")
+
+    # INDEPENDENCE -- the property that makes four options meaningfully four rather than one
+    # lumped toggle wearing four names. Enabling the update notifier must bring nothing else.
+    (check "cachyos-tools/each-option-is-independent-of-the-others"
+      (cachyToolsOnlyUpdate.nixarch.packages.pacman == [ "cachy-update" ])
+      "got: ${builtins.toJSON cachyToolsOnlyUpdate.nixarch.packages.pacman}")
+
+    # THE GATE. An enabled option on a non-CachyOS distro emits no package name -- the direction
+    # that cannot abort a reconcile.
+    (check "cachyos-tools/enabled-on-plain-arch-emits-no-package"
+      (cachyToolsWrongDistro.nixarch.packages.pacman == [ ])
+      "got: ${builtins.toJSON cachyToolsWrongDistro.nixarch.packages.pacman}")
+
+    # ... and does not silently pretend to have worked: a suppressed package with no diagnostic
+    # reads as "the option did nothing", when the truth is "this package cannot exist here".
+    (check "cachyos-tools/enabled-on-plain-arch-fails-an-assertion"
+      (lib.any (a: !a.assertion) cachyToolsWrongDistro.assertions)
+      "assertions: ${builtins.toJSON (map (a: a.assertion) cachyToolsWrongDistro.assertions)}")
+
+    # ... while a correctly-declared CachyOS host raises none.
+    (check "cachyos-tools/no-assertion-fires-on-a-cachyos-host"
+      (builtins.all (a: a.assertion) cachyToolsAll.assertions)
+      "assertions: ${builtins.toJSON (map (a: a.assertion) cachyToolsAll.assertions)}")
+
+    # None of these four is an AUR package -- there is no AUR entry by any of these names, so a
+    # wrong split would fail just as hard, only later.
+    (check "cachyos-tools/nothing-lands-in-aur"
+      (cachyToolsAll.nixarch.packages.aur == [ ])
+      "got: ${builtins.toJSON cachyToolsAll.nixarch.packages.aur}")
+
+    (check "cachyos-tools/concatenates-with-a-consumers-own-pacman-list"
+      (lib.elem "cachy-update" cachyToolsWithHostList.nixarch.packages.pacman
+        && lib.elem "git" cachyToolsWithHostList.nixarch.packages.pacman)
+      "got: ${builtins.toJSON cachyToolsWithHostList.nixarch.packages.pacman}")
+  ];
+
+  # ═══════════════════════════════════════════════════════════════════════════════════════════
+  # cachyos-settings (modules/cachyos-settings.nix) -- the whole-system tuning profile, kept as a
+  # deliberate base layer. Same gate, same hazard and same assertion contract as cachyos-tools
+  # above; proven separately rather than inferred from that module, since the two share a shape
+  # but not a line of code.
+  # ═══════════════════════════════════════════════════════════════════════════════════════════
+
+  evalCachyosSettings = extraConfig:
+    evalMod [ ../modules/cachyos-settings.nix ../modules/packages.nix extraConfig ];
+
+  cachySettingsDefault = evalCachyosSettings { nixarch.packages.distro = "cachyos"; };
+  cachySettingsOn = evalCachyosSettings {
+    nixarch.packages.distro = "cachyos";
+    nixarch.cachyosSettings.enable = true;
+  };
+  cachySettingsWrongDistro = evalCachyosSettings {
+    nixarch.cachyosSettings.enable = true;
+  };
+
+  cachyosSettingsChecks = [
+    (check "cachyos-settings/disabled-by-default"
+      (cachySettingsDefault.nixarch.packages.pacman == [ ])
+      "got: ${builtins.toJSON cachySettingsDefault.nixarch.packages.pacman}")
+
+    (check "cachyos-settings/enable-adds-the-package-on-a-cachyos-host"
+      (cachySettingsOn.nixarch.packages.pacman == [ "cachyos-settings" ])
+      "got: ${builtins.toJSON cachySettingsOn.nixarch.packages.pacman}")
+
+    (check "cachyos-settings/enable-adds-nothing-to-aur"
+      (cachySettingsOn.nixarch.packages.aur == [ ])
+      "got: ${builtins.toJSON cachySettingsOn.nixarch.packages.aur}")
+
+    (check "cachyos-settings/enabled-on-plain-arch-emits-no-package"
+      (cachySettingsWrongDistro.nixarch.packages.pacman == [ ])
+      "got: ${builtins.toJSON cachySettingsWrongDistro.nixarch.packages.pacman}")
+
+    (check "cachyos-settings/enabled-on-plain-arch-fails-an-assertion"
+      (lib.any (a: !a.assertion) cachySettingsWrongDistro.assertions)
+      "assertions: ${builtins.toJSON (map (a: a.assertion) cachySettingsWrongDistro.assertions)}")
+
+    (check "cachyos-settings/no-assertion-fires-on-a-cachyos-host"
+      (builtins.all (a: a.assertion) cachySettingsOn.assertions)
+      "assertions: ${builtins.toJSON (map (a: a.assertion) cachySettingsOn.assertions)}")
+  ];
+
+  # ═══════════════════════════════════════════════════════════════════════════════════════════
+  # logrotate (modules/logrotate.nix) -- package + a timer enabled after the reconciler +
   # /etc/logrotate.d/* drop-ins.
   # ═══════════════════════════════════════════════════════════════════════════════════════════
 
@@ -1058,6 +1575,7 @@ let
   };
 
   timerWantsPath = "systemd/system/timers.target.wants/logrotate.timer";
+  enableTimerText = logrotateOn.nixarch.logrotate.enableTimerScript.text;
 
   logrotateChecks = [
     (check "logrotate/disabled-by-default"
@@ -1082,23 +1600,84 @@ let
       "got: ${builtins.toJSON logrotateWithHostList.nixarch.packages.pacman}")
 
     # THE BUG THIS MODULE EXISTS TO FIX: logrotate.timer was found live-disabled on an already
-    # hand-installed box, so logs were never actually being rotated. This pins that enabling the
-    # module renders the exact symlink `systemctl enable logrotate.timer` itself would create.
-    (check "logrotate/enable-wires-the-timer-wants-symlink"
-      (logrotateOn.environment.etc ? "${timerWantsPath}")
+    # hand-installed box, so logs were never actually being rotated. Enabling the module has to
+    # produce the state `systemctl enable logrotate.timer` produces -- but NOT by declaring a
+    # `timers.target.wants` symlink into the store, which is what the checks below pin instead.
+    (check "logrotate/enable-declares-no-timers-target-wants-etc-entry"
+      (!(logrotateOn.environment.etc ? "${timerWantsPath}"))
       "environment.etc keys: ${builtins.toJSON (builtins.attrNames logrotateOn.environment.etc)}")
 
-    (check "logrotate/timer-symlink-points-at-the-vendor-unit"
-      (logrotateOn.environment.etc.${timerWantsPath}.source == "/usr/lib/systemd/system/logrotate.timer")
-      "got: ${builtins.toJSON (logrotateOn.environment.etc.${timerWantsPath}.source or null)}")
+    (check "logrotate/enable-renders-a-timer-enable-unit"
+      (logrotateOn.systemd.services ? "nixarch-logrotate-enable-timer")
+      "systemd.services keys: ${builtins.toJSON (builtins.attrNames logrotateOn.systemd.services)}")
 
-    # gotcha (a) from modules/foreign-service.nix's header, on this module's own mechanism: a
-    # host that had this enabled by hand before adopting the module already occupies this path,
-    # and system-manager silently skips an unclaimed `environment.etc` entry with no
-    # `replaceExisting`.
-    (check "logrotate/timer-symlink-sets-replace-existing"
-      (logrotateOn.environment.etc.${timerWantsPath}.replaceExisting == true)
-      "got: ${builtins.toJSON (logrotateOn.environment.etc.${timerWantsPath}.replaceExisting or null)}")
+    (check "logrotate/disabled-renders-no-timer-enable-unit"
+      (!(logrotateDefault.systemd.services ? "nixarch-logrotate-enable-timer"))
+      "systemd.services keys: ${builtins.toJSON (builtins.attrNames logrotateDefault.systemd.services)}")
+
+    # THE ORDERING IS THE ENTIRE FIX. The timer can only be enabled once the package that ships
+    # the unit is installed, and the only thing that installs it is the reconciler -- which is a
+    # unit, and therefore runs after system-manager has already activated /etc. Enabling from
+    # /etc was a deadlock: the link needed the package, the package needed the reconciler, the
+    # reconciler needed activation past the /etc stage, and the /etc stage died on the link.
+    (check "logrotate/timer-enable-unit-runs-after-the-package-reconciler"
+      (let u = logrotateOn.systemd.services.nixarch-logrotate-enable-timer or { }; in
+        (u.after or [ ]) == [ "nixarch-packages-reconcile.service" ]
+        && (u.wants or [ ]) == [ "nixarch-packages-reconcile.service" ])
+      "got after/wants: ${builtins.toJSON [ (logrotateOn.systemd.services.nixarch-logrotate-enable-timer.after or null) (logrotateOn.systemd.services.nixarch-logrotate-enable-timer.wants or null) ]}")
+
+    # ...and that unit name is not a guess. modules/packages.nix owns it; if it is ever renamed,
+    # the `After=`/`Wants=` above becomes a reference to nothing and the ordering silently stops
+    # existing -- which is the same class of silent-wrong-answer the whole change is about.
+    (check "logrotate/timer-enable-orders-after-a-unit-that-actually-exists"
+      (lib.elem "nixarch-packages-reconcile"
+        (builtins.attrNames (evalPackages { nixarch.packages.enable = true; }).systemd.services))
+      "modules/packages.nix declares: ${builtins.toJSON (builtins.attrNames (evalPackages { nixarch.packages.enable = true; }).systemd.services)}")
+
+    # `Wants=`, never `Requires=`: the reconcile unit only exists when nixarch.packages.enable is
+    # true, and a Requires= on an undeclared unit fails the job outright on a host that manages
+    # its packages some other way.
+    (check "logrotate/timer-enable-does-not-hard-require-the-reconciler"
+      (!((logrotateOn.systemd.services.nixarch-logrotate-enable-timer or { }) ? requires))
+      "the timer-enable unit declares `requires`, which fails outright when nixarch.packages.enable is false")
+
+    # Not RemainAfterExit, unlike the reconciler: system-manager restarts a unit only when its own
+    # store path moved, so a RemainAfterExit oneshot that already succeeded would never re-assert
+    # the enable. Left to go inactive, system-manager.target pulls it up again every activation --
+    # which is the one property the removed `environment.etc` entry gave for free.
+    (check "logrotate/timer-enable-unit-re-asserts-on-every-activation"
+      ((logrotateOn.systemd.services.nixarch-logrotate-enable-timer.serviceConfig.RemainAfterExit or null) == false)
+      "got: ${builtins.toJSON (logrotateOn.systemd.services.nixarch-logrotate-enable-timer.serviceConfig.RemainAfterExit or null)}")
+
+    # Without this the unit cannot find `systemctl` at all -- system-manager injects a
+    # nix-store-only PATH into everything it declares. See lib/host-path.nix.
+    (check "logrotate/timer-enable-unit-carries-the-host-path"
+      ((unwrap (logrotateOn.systemd.services.nixarch-logrotate-enable-timer.environment.PATH or null)) == hostPaths.hostPath)
+      "got: ${builtins.toJSON (unwrap (logrotateOn.systemd.services.nixarch-logrotate-enable-timer.environment.PATH or null))}")
+
+    # A missing vendor unit is now a named failure on the box instead of a canonicalize error
+    # about a store path. Pinned as an ORDER, not a presence: the existence test has to come
+    # BEFORE the enable, or it is decoration. The message itself is checked separately, scoped to
+    # the message, for the same reason the staleness abort is.
+    (check "logrotate/timer-enable-script-tests-for-the-vendor-unit-before-enabling"
+      (let
+        guardIdx = firstInfixIndex ''if [ ! -e "$unit" ]'' enableTimerText;
+        enableIdx = firstInfixIndex "systemctl enable --now logrotate.timer" enableTimerText;
+      in guardIdx != null && enableIdx != null && guardIdx < enableIdx
+        && lib.hasInfix "unit=/usr/lib/systemd/system/logrotate.timer" enableTimerText)
+      "the timer-enable script does not test for the vendor unit before running `systemctl enable`. got: ${builtins.toJSON enableTimerText}")
+
+    (check "logrotate/timer-enable-failure-names-the-package-and-the-reconciler"
+      (let m = infixBetween "does not exist" "exit 1" enableTimerText; in
+        lib.hasInfix "logrotate package is not installed" m
+        && lib.hasInfix "nixarch-packages-reconcile.service" m
+        && lib.hasInfix "nixarch.packages.enable" m)
+      "the missing-vendor-unit message does not name the package, the reconcile unit and the option that switches it on. got: ${builtins.toJSON (infixBetween "does not exist" "exit 1" enableTimerText)}")
+
+    (check "logrotate/timer-enable-execstart-is-that-script"
+      (logrotateOn.systemd.services.nixarch-logrotate-enable-timer.serviceConfig.ExecStart
+        == "${logrotateOn.nixarch.logrotate.enableTimerScript}")
+      "got: ${builtins.toJSON (logrotateOn.systemd.services.nixarch-logrotate-enable-timer.serviceConfig.ExecStart or null)}")
 
     (check "logrotate/enable-with-no-dropins-declares-no-dropin-entries"
       (!lib.any (n: lib.hasPrefix "logrotate.d/" n) (builtins.attrNames logrotateOn.environment.etc))
@@ -1117,9 +1696,83 @@ let
       "got: ${builtins.toJSON (logrotateWithDropin.environment.etc."logrotate.d/corbet-app".replaceExisting or null)}")
   ];
 
+  # ═══════════════════════════════════════════════════════════════════════════════════════════
+  # THE DEFECT CLASS, guarded across every module rather than only the one that got it wrong.
+  #
+  # An `environment.etc` entry whose `source` is a plain absolute-path STRING pointing OUTSIDE the
+  # store is an artefact built from live system state that nothing validates. system-manager
+  # renders each entry with a bare `mkdir -p` + `ln -s "$source"` (nix/modules/default.nix,
+  # `addToStore`), and `ln -s` never looks at its target: when the target is absent the derivation
+  # BUILDS FINE and contains a dangling link. The failure arrives much later and somewhere else --
+  # the activation engine walks the merged etc environment calling `fs::canonicalize`
+  # (crates/system-manager-engine/src/activate/etc_files.rs) and dies with ENOENT on a store path,
+  # a message that says nothing about the missing package. Neither Nix nor system-manager catches
+  # it: eval cannot know the target host's filesystem, and the build sandbox has no /usr at all.
+  # So this suite catches it. See studies/trusting-the-live-system.md.
+  #
+  # Store-path strings are fine (that is `"${drv}"`), Nix paths are fine (imported into the store),
+  # `text` is fine. Only "a path on some machine's live filesystem, resolved at build time" is not.
+  liveSourceEtcEntries = cfgs:
+    lib.concatMap
+      (c: lib.filter (e: e != null) (lib.mapAttrsToList
+        (name: entry:
+          let src = entry.source or null; in
+          if lib.isString src && !(lib.hasPrefix builtins.storeDir src)
+          then "${name} -> ${src}"
+          else null)
+        c.environment.etc))
+      cfgs;
+
+  # foreign-service.nix is otherwise not in this suite (see checks/README.md), but it is the other
+  # module in the project that writes `environment.etc` from caller-supplied values, so it belongs
+  # in this particular sweep: a caller handing it a live path as a STRING must land in `text`, not
+  # in `source`.
+  foreignServiceEtc = evalMod [
+    ../modules/foreign-service.nix
+    {
+      nixarch.foreignServices.demo = {
+        configFiles."demo.conf" = "/usr/lib/systemd/system/demo.timer";
+        restartUnits = [ "demo.service" ];
+      };
+    }
+  ];
+
+  liveSourceOffenders = liveSourceEtcEntries [
+    logrotateDefault
+    logrotateOn
+    logrotateWithHostList
+    logrotateWithDropin
+    foreignServiceEtc
+  ];
+
+  # Positive control: the sweep above must have teeth. This is the exact shape that broke a live
+  # host, handed to the same function -- if it comes back empty the guard is vacuous.
+  liveSourcePositiveControl = liveSourceEtcEntries [
+    { environment.etc."systemd/system/timers.target.wants/logrotate.timer".source =
+        "/usr/lib/systemd/system/logrotate.timer"; }
+  ];
+
+  etcSourceClassChecks = [
+    (check "etc-source/no-module-renders-an-etc-source-outside-the-store"
+      (liveSourceOffenders == [ ])
+      "offending entries: ${builtins.toJSON liveSourceOffenders}")
+
+    (check "etc-source/the-guard-above-is-not-vacuous"
+      (liveSourcePositiveControl == [ "systemd/system/timers.target.wants/logrotate.timer -> /usr/lib/systemd/system/logrotate.timer" ])
+      "got: ${builtins.toJSON liveSourcePositiveControl}")
+
+    # `or null` rather than a bare attribute read: if the module ever routes a string into `source`
+    # instead, the entry has no `text` at all, and a bare read would abort the whole suite with an
+    # attribute error instead of failing this one check with a legible `got:`.
+    (check "etc-source/foreign-service-puts-a-string-in-text-not-source"
+      ((foreignServiceEtc.environment.etc."demo.conf".text or null) == "/usr/lib/systemd/system/demo.timer"
+        && !(foreignServiceEtc.environment.etc."demo.conf" ? source))
+      "got: ${builtins.toJSON foreignServiceEtc.environment.etc."demo.conf"}")
+  ];
+
   results = packagesChecks ++ basePackagesChecks ++ deviceGidsChecks ++ gshadowSyncChecks
     ++ desktopBackendChecks ++ homeDesktopChecks ++ gcrootGuardChecks ++ shellyChecks
-    ++ logrotateChecks;
+    ++ cachyosToolsChecks ++ cachyosSettingsChecks ++ logrotateChecks ++ etcSourceClassChecks;
 
   failed = builtins.filter (r: !r.ok) results;
 
