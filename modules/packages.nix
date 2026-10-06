@@ -81,7 +81,12 @@
 # for the same reason `pruneUndeclared` is: an orphan you rely on but happen to have installed
 # only as a dependency (a library pulled in once by something you later removed by hand, say)
 # looks identical to genuine drift.
-{ lib, pkgs, config, ... }:
+{
+  lib,
+  pkgs,
+  config,
+  ...
+}:
 let
   cfg = config.nixarch.packages;
   hostPaths = import ../lib/host-path.nix { inherit lib; };
@@ -97,7 +102,11 @@ let
   # These three are members of NEITHER `base` nor `base-devel` (checked on a real box), so
   # nothing else in the floor covers them. Pruning them means `pacman -Rns pacman`: the
   # reconciler deleting the tool it runs, on a machine that then cannot reinstall it.
-  archCriticalKeep = [ "pacman" "archlinux-keyring" "pacman-mirrorlist" ];
+  archCriticalKeep = [
+    "pacman"
+    "archlinux-keyring"
+    "pacman-mirrorlist"
+  ];
 
   # The same guarantee, one distro layer down. A derivative serves its own repos from its own
   # mirrorlists, signed by its own keyring, so the set above does not cover it — and because
@@ -127,10 +136,7 @@ let
     ];
   };
 
-  criticalKeep =
-    archCriticalKeep
-    ++ distroCriticalKeep.${cfg.distro}
-    ++ cfg.extraCriticalKeep;
+  criticalKeep = archCriticalKeep ++ distroCriticalKeep.${cfg.distro} ++ cfg.extraCriticalKeep;
 
   # One package per DERIVATIVE (never "arch" itself -- see the runtime check below for why that
   # direction can't be detected) whose mere presence is strong evidence the box actually runs
@@ -167,7 +173,14 @@ let
     # Virtual-package dependency overrides, shared by BOTH transactions below.
     # Empty-array expansion under `set -u` is safe on bash >= 4.4; every
     # Arch-family box this module targets is well past that.
-    assume_args=(${lib.escapeShellArgs (lib.concatMap (p: [ "--assume-installed" p ]) cfg.assumeInstalled)})
+    assume_args=(${
+      lib.escapeShellArgs (
+        lib.concatMap (p: [
+          "--assume-installed"
+          p
+        ]) cfg.assumeInstalled
+      )
+    })
 
     # Age of pacman's SYNC DATABASES, in epoch seconds of the newest one. Defined
     # unconditionally: the freshness gate below is policy-dependent, but the failure diagnosis in
@@ -219,14 +232,14 @@ let
     # never the reverse: "arch" is the fallback with an empty critical-keep list, so there is no
     # signature package whose ABSENCE would mean anything -- a plain Arch box is what you get by
     # not opting into a derivative, not a state with its own fingerprint to check for.
-    ${lib.concatStringsSep "\n" (lib.mapAttrsToList
-      (name: signaturePkg: ''
+    ${lib.concatStringsSep "\n" (
+      lib.mapAttrsToList (name: signaturePkg: ''
         if [ ${lib.escapeShellArg cfg.distro} != ${lib.escapeShellArg name} ] \
           && pacman -Qq ${lib.escapeShellArg signaturePkg} >/dev/null 2>&1; then
           echo "nixarch-packages: WARNING ${lib.escapeShellArg signaturePkg} is installed but nixarch.packages.distro = ${lib.escapeShellArg cfg.distro}, not ${lib.escapeShellArg name} -- this host's ${lib.escapeShellArg name} keyring/mirrorlist floor is likely NOT protected by criticalKeep right now. Check nixarch.packages.distro." >&2
         fi
-      '')
-      distroSignature)}
+      '') distroSignature
+    )}
 
     # --- 0b. sync-database freshness gate (see nixarch.packages.syncDbPolicy) ----------------
     # THE FAILURE THIS EXISTS FOR. pacman resolves a package to a FILE NAME carrying an exact
@@ -252,53 +265,56 @@ let
     # against a database this script has just proved is lying is the exact defect it is here to
     # stop, so it stops.
     ${
-      if cfg.syncDbPolicy == "ignore" then ''
-        echo "nixarch-packages: syncDbPolicy = ignore -- not checking how old pacman's sync databases are. A 404 on a .pkg.tar.zst below is the likely consequence; step 1 still says so if it happens."
-      ''
-      else if cfg.syncDbPolicy == "full-upgrade" then ''
-        # The declared, opt-in form of "make the databases fresh". It is `-Syu`, never `-Sy`,
-        # because only the full upgrade leaves the box in a state where installing a new package
-        # is safe. Say plainly in the log what it is about to do: on a workstation this can pull
-        # a kernel, a Mesa or a libc bump, which is a much larger action than "converge the
-        # declared list" and should never be a surprise in a journal.
-        echo "nixarch-packages: syncDbPolicy = full-upgrade -- running \`pacman -Syu\` before converging. This is a FULL SYSTEM UPGRADE of this host, not a database refresh, and it can include kernel/graphics/libc updates."
-        pacman -Syu --noconfirm
-      ''
-      else ''
-        # Gate only when something actually has to be FETCHED. `pacman -S --needed` over a set
-        # that is already installed never contacts a mirror at all, so database age cannot hurt
-        # it -- and the steady-state reconcile, on every activation and every boot, is exactly
-        # that case. A gate that fired there would fail runs that were never going to fail, and a
-        # guard that cries wolf gets switched off.
-        want_pkgs=("''${pacman_pkgs[@]}" "''${aur_pkgs[@]}")
-        missing=""
-        if [ ''${#want_pkgs[@]} -gt 0 ]; then
-          # `pacman -T` is the deptest primitive: it prints the arguments NOT satisfied by an
-          # installed package, and exits non-zero when there are any -- so the `|| true` is
-          # load-bearing under `set -e`. It resolves `provides`, which a plain `pacman -Qq` diff
-          # would miss. It does NOT understand group names, so a group declared in `pacman` always
-          # reads as missing; the worst that costs is a gate firing on a stale database and
-          # telling an operator to run `pacman -Syu`, which is never wrong advice.
-          missing=$(pacman -T -- "''${want_pkgs[@]}" 2>/dev/null || true)
-        fi
+      if cfg.syncDbPolicy == "ignore" then
+        ''
+          echo "nixarch-packages: syncDbPolicy = ignore -- not checking how old pacman's sync databases are. A 404 on a .pkg.tar.zst below is the likely consequence; step 1 still says so if it happens."
+        ''
+      else if cfg.syncDbPolicy == "full-upgrade" then
+        ''
+          # The declared, opt-in form of "make the databases fresh". It is `-Syu`, never `-Sy`,
+          # because only the full upgrade leaves the box in a state where installing a new package
+          # is safe. Say plainly in the log what it is about to do: on a workstation this can pull
+          # a kernel, a Mesa or a libc bump, which is a much larger action than "converge the
+          # declared list" and should never be a surprise in a journal.
+          echo "nixarch-packages: syncDbPolicy = full-upgrade -- running \`pacman -Syu\` before converging. This is a FULL SYSTEM UPGRADE of this host, not a database refresh, and it can include kernel/graphics/libc updates."
+          pacman -Syu --noconfirm
+        ''
+      else
+        ''
+          # Gate only when something actually has to be FETCHED. `pacman -S --needed` over a set
+          # that is already installed never contacts a mirror at all, so database age cannot hurt
+          # it -- and the steady-state reconcile, on every activation and every boot, is exactly
+          # that case. A gate that fired there would fail runs that were never going to fail, and a
+          # guard that cries wolf gets switched off.
+          want_pkgs=("''${pacman_pkgs[@]}" "''${aur_pkgs[@]}")
+          missing=""
+          if [ ''${#want_pkgs[@]} -gt 0 ]; then
+            # `pacman -T` is the deptest primitive: it prints the arguments NOT satisfied by an
+            # installed package, and exits non-zero when there are any -- so the `|| true` is
+            # load-bearing under `set -e`. It resolves `provides`, which a plain `pacman -Qq` diff
+            # would miss. It does NOT understand group names, so a group declared in `pacman` always
+            # reads as missing; the worst that costs is a gate firing on a stale database and
+            # telling an operator to run `pacman -Syu`, which is never wrong advice.
+            missing=$(pacman -T -- "''${want_pkgs[@]}" 2>/dev/null || true)
+          fi
 
-        if [ -n "$missing" ]; then
-          db_mtime=$(newest_sync_db_mtime)
-          if [ -z "$db_mtime" ]; then
-            echo "nixarch-packages: ABORTING -- there are no sync databases under $sync_db_dir at all, and ''${#want_pkgs[@]} declared package(s) still have to be fetched. pacman cannot resolve anything in this state. Run \`pacman -Syu\` on this host by hand, then re-run activation." >&2
-            exit 1
+          if [ -n "$missing" ]; then
+            db_mtime=$(newest_sync_db_mtime)
+            if [ -z "$db_mtime" ]; then
+              echo "nixarch-packages: ABORTING -- there are no sync databases under $sync_db_dir at all, and ''${#want_pkgs[@]} declared package(s) still have to be fetched. pacman cannot resolve anything in this state. Run \`pacman -Syu\` on this host by hand, then re-run activation." >&2
+              exit 1
+            fi
+            db_age=$(( $(date +%s) - db_mtime ))
+            if [ "$db_age" -gt ${toString cfg.syncDbMaxAge} ]; then
+              echo "nixarch-packages: ABORTING -- pacman's sync databases are $((db_age / 86400)) day(s) / ''${db_age}s old, past nixarch.packages.syncDbMaxAge = ${toString cfg.syncDbMaxAge}s, and these declared package(s) are not installed yet, so this reconcile would have to fetch from a mirror:" >&2
+              printf 'nixarch-packages:   %s\n' $missing >&2
+              echo "nixarch-packages: A stale database names package FILE VERSIONS that mirrors no longer carry -- mirrors keep only the current build. Installing from it fails with a 404 on a .pkg.tar.zst from EVERY mirror in turn, which reads like a broken mirror or a bad package and is neither. This gate exists so that cause is named instead of guessed at." >&2
+              echo "nixarch-packages: FIX: run a full system upgrade on this host by hand -- \`pacman -Syu\` -- then re-run activation. Do NOT run a bare \`pacman -Sy\`: refreshing the databases without upgrading is Arch's classic partial upgrade, and it leaves newly installed packages linked against libraries this box does not have." >&2
+              echo "nixarch-packages: Knobs, if this host wants a different answer: nixarch.packages.syncDbMaxAge widens the window; syncDbPolicy = \"full-upgrade\" makes this reconciler run \`pacman -Syu\` itself on every activation; syncDbPolicy = \"ignore\" removes the check." >&2
+              exit 1
+            fi
           fi
-          db_age=$(( $(date +%s) - db_mtime ))
-          if [ "$db_age" -gt ${toString cfg.syncDbMaxAge} ]; then
-            echo "nixarch-packages: ABORTING -- pacman's sync databases are $((db_age / 86400)) day(s) / ''${db_age}s old, past nixarch.packages.syncDbMaxAge = ${toString cfg.syncDbMaxAge}s, and these declared package(s) are not installed yet, so this reconcile would have to fetch from a mirror:" >&2
-            printf 'nixarch-packages:   %s\n' $missing >&2
-            echo "nixarch-packages: A stale database names package FILE VERSIONS that mirrors no longer carry -- mirrors keep only the current build. Installing from it fails with a 404 on a .pkg.tar.zst from EVERY mirror in turn, which reads like a broken mirror or a bad package and is neither. This gate exists so that cause is named instead of guessed at." >&2
-            echo "nixarch-packages: FIX: run a full system upgrade on this host by hand -- \`pacman -Syu\` -- then re-run activation. Do NOT run a bare \`pacman -Sy\`: refreshing the databases without upgrading is Arch's classic partial upgrade, and it leaves newly installed packages linked against libraries this box does not have." >&2
-            echo "nixarch-packages: Knobs, if this host wants a different answer: nixarch.packages.syncDbMaxAge widens the window; syncDbPolicy = \"full-upgrade\" makes this reconciler run \`pacman -Syu\` itself on every activation; syncDbPolicy = \"ignore\" removes the check." >&2
-            exit 1
-          fi
-        fi
-      ''
+        ''
     }
 
     # --- 1. official-repo packages -----------------------------------------
@@ -371,29 +387,34 @@ let
     # including the common case where nothing is wrong; this only pays it when
     # something already is.
     if [ ''${#aur_pkgs[@]} -gt 0 ]; then
-      ${if cfg.aurUser == null then ''
-        echo "nixarch-packages: WARNING nixarch.packages.aur is non-empty but nixarch.packages.aurUser is null — skipping AUR reconcile. Set aurUser to a non-root account with a bootstrapped AUR helper and passwordless sudo."
-      '' else ''
-        echo "nixarch-packages: ${lib.escapeShellArg cfg.aurHelper} -S --needed (as ${lib.escapeShellArg cfg.aurUser}) -> ''${aur_pkgs[*]}"
-        if runuser -u ${lib.escapeShellArg cfg.aurUser} -- ${lib.escapeShellArg cfg.aurHelper} -S --needed --noconfirm "''${assume_args[@]}" "''${aur_pkgs[@]}"; then
-          echo "nixarch-packages: AUR batch install succeeded -> ''${aur_pkgs[*]}"
+      ${
+        if cfg.aurUser == null then
+          ''
+            echo "nixarch-packages: WARNING nixarch.packages.aur is non-empty but nixarch.packages.aurUser is null — skipping AUR reconcile. Set aurUser to a non-root account with a bootstrapped AUR helper and passwordless sudo."
+          ''
         else
-          echo "nixarch-packages: WARNING AUR batch install failed -- falling back to one ${lib.escapeShellArg cfg.aurHelper} invocation per package to isolate which one(s) actually failed" >&2
-          failed_aur=()
-          for pkg in "''${aur_pkgs[@]}"; do
-            if runuser -u ${lib.escapeShellArg cfg.aurUser} -- ${lib.escapeShellArg cfg.aurHelper} -S --needed --noconfirm "''${assume_args[@]}" "$pkg"; then
-              echo "nixarch-packages: AUR package installed -> $pkg"
+          ''
+            echo "nixarch-packages: ${lib.escapeShellArg cfg.aurHelper} -S --needed (as ${lib.escapeShellArg cfg.aurUser}) -> ''${aur_pkgs[*]}"
+            if runuser -u ${lib.escapeShellArg cfg.aurUser} -- ${lib.escapeShellArg cfg.aurHelper} -S --needed --noconfirm "''${assume_args[@]}" "''${aur_pkgs[@]}"; then
+              echo "nixarch-packages: AUR batch install succeeded -> ''${aur_pkgs[*]}"
             else
-              echo "nixarch-packages: WARNING AUR package FAILED -> $pkg" >&2
-              failed_aur+=("$pkg")
+              echo "nixarch-packages: WARNING AUR batch install failed -- falling back to one ${lib.escapeShellArg cfg.aurHelper} invocation per package to isolate which one(s) actually failed" >&2
+              failed_aur=()
+              for pkg in "''${aur_pkgs[@]}"; do
+                if runuser -u ${lib.escapeShellArg cfg.aurUser} -- ${lib.escapeShellArg cfg.aurHelper} -S --needed --noconfirm "''${assume_args[@]}" "$pkg"; then
+                  echo "nixarch-packages: AUR package installed -> $pkg"
+                else
+                  echo "nixarch-packages: WARNING AUR package FAILED -> $pkg" >&2
+                  failed_aur+=("$pkg")
+                fi
+              done
+              if [ ''${#failed_aur[@]} -gt 0 ]; then
+                echo "nixarch-packages: AUR reconcile finished with FAILURES (isolated -- every other declared AUR package still converged) -> ''${failed_aur[*]}" >&2
+                reconcile_failed=1
+              fi
             fi
-          done
-          if [ ''${#failed_aur[@]} -gt 0 ]; then
-            echo "nixarch-packages: AUR reconcile finished with FAILURES (isolated -- every other declared AUR package still converged) -> ''${failed_aur[*]}" >&2
-            reconcile_failed=1
-          fi
-        fi
-      ''}
+          ''
+      }
     fi
 
     # --- 3. prune undeclared (opt-in, dangerous) ------------------------------
@@ -492,8 +513,7 @@ let
 in
 {
   options.nixarch.packages = {
-    enable = lib.mkEnableOption
-      "declarative Arch package management (converge the installed set to a declared list)";
+    enable = lib.mkEnableOption "declarative Arch package management (converge the installed set to a declared list)";
 
     pacman = lib.mkOption {
       type = lib.types.listOf lib.types.str;
@@ -570,7 +590,11 @@ in
     };
 
     syncDbPolicy = lib.mkOption {
-      type = lib.types.enum [ "require-fresh" "full-upgrade" "ignore" ];
+      type = lib.types.enum [
+        "require-fresh"
+        "full-upgrade"
+        "ignore"
+      ];
       default = "require-fresh";
       example = "full-upgrade";
       description = ''
@@ -741,7 +765,10 @@ in
     extraCriticalKeep = lib.mkOption {
       type = lib.types.listOf lib.types.str;
       default = [ ];
-      example = [ "endeavouros-keyring" "endeavouros-mirrorlist" ];
+      example = [
+        "endeavouros-keyring"
+        "endeavouros-mirrorlist"
+      ];
       description = ''
         Additional names union'd into the non-overridable floor, for an
         Arch derivative `distro` does not model yet.
@@ -758,7 +785,10 @@ in
 
     keep = lib.mkOption {
       type = lib.types.listOf lib.types.str;
-      default = [ "base" "base-devel" ];
+      default = [
+        "base"
+        "base-devel"
+      ];
       description = ''
         Package groups or exact names that are NEVER removed even when
         `pruneUndeclared` or `pruneOrphans` is on — the safety floor. Entries are expanded as
@@ -822,23 +852,23 @@ in
     { nixarch.packages.reconcileScript = reconcile; }
 
     (lib.mkIf cfg.enable {
-    systemd.services.nixarch-packages-reconcile = {
-      description = "nixarch: converge the installed Arch/AUR package set to the declared list";
-      # multi-user.target (not sysinit) so system-manager (re)runs this on a live
-      # `switch`, not only at boot — sysinit is already past by the time `switch`
-      # runs, same reasoning as the other oneshots in this project.
-      wantedBy = [ "multi-user.target" ];
-      # system-manager injects a nix-store-only PATH (no /usr/bin) into every unit
-      # it declares, so `pacman`/`runuser` (and the coreutils the prune step uses)
-      # would not resolve on a real box. Force the normal host PATH; see
-      # lib/host-path.nix for why mkForce is the only thing that wins here.
-      environment.PATH = lib.mkForce hostPaths.hostPath;
-      serviceConfig = {
-        Type = "oneshot";
-        RemainAfterExit = true;
-        ExecStart = "${reconcile}";
+      systemd.services.nixarch-packages-reconcile = {
+        description = "nixarch: converge the installed Arch/AUR package set to the declared list";
+        # multi-user.target (not sysinit) so system-manager (re)runs this on a live
+        # `switch`, not only at boot — sysinit is already past by the time `switch`
+        # runs, same reasoning as the other oneshots in this project.
+        wantedBy = [ "multi-user.target" ];
+        # system-manager injects a nix-store-only PATH (no /usr/bin) into every unit
+        # it declares, so `pacman`/`runuser` (and the coreutils the prune step uses)
+        # would not resolve on a real box. Force the normal host PATH; see
+        # lib/host-path.nix for why mkForce is the only thing that wins here.
+        environment.PATH = lib.mkForce hostPaths.hostPath;
+        serviceConfig = {
+          Type = "oneshot";
+          RemainAfterExit = true;
+          ExecStart = "${reconcile}";
+        };
       };
-    };
-  })
+    })
   ];
 }

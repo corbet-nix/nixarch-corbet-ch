@@ -8,8 +8,9 @@
 # normally worked on together:
 #
 #   nix-instantiate --eval --strict experiments/desktop-backend-eval.nix -A ok
-{ nixpkgs ? <nixpkgs>
-, nixdesktop ? ../../nixdesktop
+{
+  nixpkgs ? <nixpkgs>,
+  nixdesktop ? ../../nixdesktop,
 }:
 let
   lib = (import nixpkgs { }).lib;
@@ -31,11 +32,23 @@ let
       ({ lib, ... }: {
         options.nixarch.packages = {
           enable = lib.mkEnableOption "stub";
-          distro = lib.mkOption { type = lib.types.enum [ "arch" "cachyos" ]; default = "arch"; };
-          pacman = lib.mkOption { type = lib.types.listOf lib.types.str; default = [ ]; };
+          distro = lib.mkOption {
+            type = lib.types.enum [
+              "arch"
+              "cachyos"
+            ];
+            default = "arch";
+          };
+          pacman = lib.mkOption {
+            type = lib.types.listOf lib.types.str;
+            default = [ ];
+          };
           # Both halves of the split, even though this experiment only reads `pacman`: the stub
           # has to cover everything the module WRITES, not just what the check reads.
-          aur = lib.mkOption { type = lib.types.listOf lib.types.str; default = [ ]; };
+          aur = lib.mkOption {
+            type = lib.types.listOf lib.types.str;
+            default = [ ];
+          };
         };
       })
 
@@ -47,7 +60,10 @@ let
         };
         # `compositor` has no default -- nixdesktop refuses to prefer one, so it must be named.
         # defaults: thunar, soteria, waybar, foot...
-        nixdesktop.desktop = { enable = true; compositor = "niri"; };
+        nixdesktop.desktop = {
+          enable = true;
+          compositor = "niri";
+        };
       }
     ];
   };
@@ -62,7 +78,8 @@ rec {
   thunarResolved = lib.elem "thunar" pacman && lib.elem "tumbler" pacman && lib.elem "gvfs" pacman;
   soteriaResolved = lib.elem "soteria-git" aur;
   compositorResolved = lib.elem "niri" pacman && lib.elem "brightnessctl" pacman;
-  capabilitiesResolved = lib.elem "grim" pacman && lib.elem "swayidle" pacman && lib.elem "xwayland-satellite" pacman;
+  capabilitiesResolved =
+    lib.elem "grim" pacman && lib.elem "swayidle" pacman && lib.elem "xwayland-satellite" pacman;
   extraPacmanApplied = lib.elem "blueman" pacman;
 
   # KDE must NOT appear from the defaults -- this is the regression that mattered: nixarch's old
@@ -73,10 +90,17 @@ rec {
   # The two halves agree: the agent the system layer installs is the binary the user layer
   # spawns. Drift here is the exact failure the shared table exists to prevent.
   halvesAgree =
-    let r = roles.polkitAgents.soteria;
-    in lib.elem (lib.head r.packages) aur
-      && r.command == "/usr/lib/soteria-polkit/soteria";
+    let
+      r = roles.polkitAgents.soteria;
+    in
+    lib.elem (lib.head r.packages) aur && r.command == "/usr/lib/soteria-polkit/soteria";
 
-  ok = thunarResolved && soteriaResolved && compositorResolved
-    && capabilitiesResolved && extraPacmanApplied && noKdeByDefault && halvesAgree;
+  ok =
+    thunarResolved
+    && soteriaResolved
+    && compositorResolved
+    && capabilitiesResolved
+    && extraPacmanApplied
+    && noKdeByDefault
+    && halvesAgree;
 }

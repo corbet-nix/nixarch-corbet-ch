@@ -28,8 +28,9 @@ let
   # `archRepoOn` in ../lib/desktop-roles.nix. `nixarch.packages.distro` is the same option
   # modules/base-packages.nix's own `paru` placement reads -- one declared answer, read twice,
   # rather than a second distro surface for the desktop.
-  split = roles.partitionAur config.nixarch.packages.distro
-    (roles.packagesFor want ++ cfg.extraPacman);
+  split = roles.partitionAur config.nixarch.packages.distro (
+    roles.packagesFor want ++ cfg.extraPacman
+  );
 in
 {
   options.nixarch.desktopBackend = {

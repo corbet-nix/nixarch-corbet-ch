@@ -40,7 +40,11 @@ rec {
   #
   # Most callers just want the attribute, so the plain strings above are usually clearer; this
   # helper exists for the case where a unit is assembled programmatically.
-  forceHostPath = { withNix ? false }: {
-    environment.PATH = lib.mkForce (if withNix then hostPathWithNix else hostPath);
-  };
+  forceHostPath =
+    {
+      withNix ? false,
+    }:
+    {
+      environment.PATH = lib.mkForce (if withNix then hostPathWithNix else hostPath);
+    };
 }

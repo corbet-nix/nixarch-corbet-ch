@@ -47,10 +47,10 @@
   # Common device groups: render, video, input, audio, tty, dialout, uucp, lp.
   # Include 'tty' if you want the devpts lockstep (see below).
   nixarch.deviceGids = {
-    render = 500;  # DRI devices
-    video = 501;   # GPU, framebuffer
-    input = 502;   # Input devices (tablet, joystick, etc.)
-    tty = 503;     # Pseudo-terminals; including this also remounts /dev/pts
+    render = 500; # DRI devices
+    video = 501; # GPU, framebuffer
+    input = 502; # Input devices (tablet, joystick, etc.)
+    tty = 503; # Pseudo-terminals; including this also remounts /dev/pts
   };
 
   # When 'tty' is included in deviceGids above, this module also manages the

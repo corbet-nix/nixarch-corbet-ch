@@ -74,7 +74,12 @@
 # below overrides its PATH to include the normal host locations so `reapply`
 # commands (and anything they shell out to) resolve the same way they would
 # from an interactive root shell.
-{ lib, pkgs, config, ... }:
+{
+  lib,
+  pkgs,
+  config,
+  ...
+}:
 let
   cfg = config.nixarch.foreignServices;
   hostPaths = import ../lib/host-path.nix { inherit lib; };
@@ -82,12 +87,9 @@ let
   # A configFiles value is either a literal string (installed as `text`) or
   # a Nix path / store path (installed as `source`) — same two shapes
   # system-manager's own `environment.etc.<name>` accepts.
-  mkEtcEntry = src:
-    { replaceExisting = true; } // (
-      if builtins.isPath src
-      then { source = src; }
-      else { text = src; }
-    );
+  mkEtcEntry =
+    src:
+    { replaceExisting = true; } // (if builtins.isPath src then { source = src; } else { text = src; });
 
   etcEntriesFor = svc: lib.mapAttrs (_: mkEtcEntry) svc.configFiles;
 
@@ -97,23 +99,26 @@ let
   # `restartTriggers` is exactly the mechanism that lets an unrelated file's
   # store path move THIS unit's rendered store path in lockstep — so it
   # restarts on precisely the diff the engine already knows how to detect.
-  restartTriggersFor = svc:
-    map (dest: config.environment.etc.${dest}.source) (builtins.attrNames svc.configFiles);
+  restartTriggersFor =
+    svc: map (dest: config.environment.etc.${dest}.source) (builtins.attrNames svc.configFiles);
 
-  scriptBodyFor = name: svc:
+  scriptBodyFor =
+    name: svc:
     let
       lines =
         map (u: "systemctl restart ${lib.escapeShellArg u}") svc.restartUnits
         ++ lib.optional (svc.reapply != null) svc.reapply;
     in
-    if lines == [ ]
-    then ''
-      echo "nixarch-foreign-${name}-reapply: WARNING neither restartUnits nor reapply is set" >&2
-      echo "nixarch-foreign-${name}-reapply: configFiles were installed but nothing re-applies them" >&2
-    ''
-    else lib.concatStringsSep "\n" lines;
+    if lines == [ ] then
+      ''
+        echo "nixarch-foreign-${name}-reapply: WARNING neither restartUnits nor reapply is set" >&2
+        echo "nixarch-foreign-${name}-reapply: configFiles were installed but nothing re-applies them" >&2
+      ''
+    else
+      lib.concatStringsSep "\n" lines;
 
-  scriptFor = name: svc:
+  scriptFor =
+    name: svc:
     pkgs.writeShellScript "nixarch-foreign-${name}-reapply" ''
       set -eu
       ${scriptBodyFor name svc}
@@ -121,70 +126,72 @@ let
 in
 {
   options.nixarch.foreignServices = lib.mkOption {
-    type = lib.types.attrsOf (lib.types.submodule {
-      options = {
-        configFiles = lib.mkOption {
-          type = lib.types.attrsOf (lib.types.either lib.types.path lib.types.str);
-          default = { };
-          example = {
-            "myservice.conf" = "option = value\n";
-            "systemd/system/myservice.service.d/10-override.conf" = ''
-              [Service]
-              Restart=always
+    type = lib.types.attrsOf (
+      lib.types.submodule {
+        options = {
+          configFiles = lib.mkOption {
+            type = lib.types.attrsOf (lib.types.either lib.types.path lib.types.str);
+            default = { };
+            example = {
+              "myservice.conf" = "option = value\n";
+              "systemd/system/myservice.service.d/10-override.conf" = ''
+                [Service]
+                Restart=always
+              '';
+            };
+            description = ''
+              Map of `/etc`-relative destination path -> source content. A
+              string value is installed as `text`; a Nix path is installed as
+              `source`. Every entry is always installed with
+              `replaceExisting = true` (see gotchas (a) and (b) in the module
+              header) — this module never installs a bare, takeover-less
+              `environment.etc` entry.
+
+              When a destination lands inside a drop-in directory that a
+              foreign daemon reads in filename order (`*.conf` glob), the
+              numeric prefix you choose is part of the contract: it must sort
+              after whatever vendor defaults already populate that directory
+              for your override to actually win (gotcha (c)).
             '';
           };
-          description = ''
-            Map of `/etc`-relative destination path -> source content. A
-            string value is installed as `text`; a Nix path is installed as
-            `source`. Every entry is always installed with
-            `replaceExisting = true` (see gotchas (a) and (b) in the module
-            header) — this module never installs a bare, takeover-less
-            `environment.etc` entry.
 
-            When a destination lands inside a drop-in directory that a
-            foreign daemon reads in filename order (`*.conf` glob), the
-            numeric prefix you choose is part of the contract: it must sort
-            after whatever vendor defaults already populate that directory
-            for your override to actually win (gotcha (c)).
-          '';
+          restartUnits = lib.mkOption {
+            type = lib.types.listOf lib.types.str;
+            default = [ ];
+            example = [ "myservice.service" ];
+            description = ''
+              Foreign, pacman-owned systemd units to `systemctl restart`
+              whenever any file in `configFiles` changes. Use this when a
+              plain unit restart is how the daemon picks up its new config —
+              for a daemon whose own re-apply entry point is not "restart the
+              unit" (a dedicated reload subcommand, a `start`-not-`restart`
+              distinction, etc.), use `reapply` instead or in addition.
+            '';
+          };
+
+          reapply = lib.mkOption {
+            type = lib.types.nullOr lib.types.str;
+            default = null;
+            example = "/usr/bin/myservice-tool start";
+            description = ''
+              Optional shell command run whenever any file in `configFiles`
+              changes, after any `restartUnits` restarts. Use this when
+              restarting the foreign unit is not the correct (or not the
+              only) re-apply step — e.g. the daemon has its own re-apply
+              subcommand distinct from a unit restart, or there is a stateful
+              fact (a limit, a quota, a mode) that needs re-asserting rather
+              than just re-reading a file. Prefer an absolute path for the
+              command itself and for anything it shells out to internally —
+              see the PATH gotcha in the module header.
+
+              At least one of `restartUnits` or `reapply` should be set, or
+              `configFiles` are installed declaratively but nothing ever
+              re-applies them against the live foreign service.
+            '';
+          };
         };
-
-        restartUnits = lib.mkOption {
-          type = lib.types.listOf lib.types.str;
-          default = [ ];
-          example = [ "myservice.service" ];
-          description = ''
-            Foreign, pacman-owned systemd units to `systemctl restart`
-            whenever any file in `configFiles` changes. Use this when a
-            plain unit restart is how the daemon picks up its new config —
-            for a daemon whose own re-apply entry point is not "restart the
-            unit" (a dedicated reload subcommand, a `start`-not-`restart`
-            distinction, etc.), use `reapply` instead or in addition.
-          '';
-        };
-
-        reapply = lib.mkOption {
-          type = lib.types.nullOr lib.types.str;
-          default = null;
-          example = "/usr/bin/myservice-tool start";
-          description = ''
-            Optional shell command run whenever any file in `configFiles`
-            changes, after any `restartUnits` restarts. Use this when
-            restarting the foreign unit is not the correct (or not the
-            only) re-apply step — e.g. the daemon has its own re-apply
-            subcommand distinct from a unit restart, or there is a stateful
-            fact (a limit, a quota, a mode) that needs re-asserting rather
-            than just re-reading a file. Prefer an absolute path for the
-            command itself and for anything it shells out to internally —
-            see the PATH gotcha in the module header.
-
-            At least one of `restartUnits` or `reapply` should be set, or
-            `configFiles` are installed declaratively but nothing ever
-            re-applies them against the live foreign service.
-          '';
-        };
-      };
-    });
+      }
+    );
     default = { };
     description = ''
       Declaratively manage the CONFIG of pacman-owned ("foreign") services:
@@ -200,8 +207,9 @@ in
   config = {
     environment.etc = lib.foldl' (acc: svc: acc // etcEntriesFor svc) { } (lib.attrValues cfg);
 
-    systemd.services = lib.mapAttrs'
-      (name: svc: lib.nameValuePair "nixarch-foreign-${name}-reapply" {
+    systemd.services = lib.mapAttrs' (
+      name: svc:
+      lib.nameValuePair "nixarch-foreign-${name}-reapply" {
         description = "nixarch foreign-service bridge: reapply '${name}' against its pacman-owned unit(s)";
         # multi-user.target (not sysinit) so system-manager (re)runs this on a live
         # `switch`, not only at boot — sysinit is already long past by then, so a
@@ -222,7 +230,7 @@ in
           RemainAfterExit = true;
           ExecStart = "${scriptFor name svc}";
         };
-      })
-      cfg;
+      }
+    ) cfg;
   };
 }

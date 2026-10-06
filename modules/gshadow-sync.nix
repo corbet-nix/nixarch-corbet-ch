@@ -30,7 +30,12 @@
 # NixOS portability: NixOS realises users with the same userborn and has the
 # same blind spot, so this module carries over as-is under `nixosModules` —
 # only the import path differs, not the logic.
-{ lib, pkgs, config, ... }:
+{
+  lib,
+  pkgs,
+  config,
+  ...
+}:
 let
   cfg = config.nixarch.gshadowSync;
 
@@ -70,8 +75,7 @@ let
   '';
 in
 {
-  options.nixarch.gshadowSync.enable = lib.mkEnableOption
-    "the gshadow-sync oneshot that heals /etc/gshadow after userborn writes /etc/group";
+  options.nixarch.gshadowSync.enable = lib.mkEnableOption "the gshadow-sync oneshot that heals /etc/gshadow after userborn writes /etc/group";
 
   config = lib.mkIf cfg.enable {
     systemd.services.gshadow-sync = {
@@ -82,8 +86,14 @@ in
       #                       same reasoning as the devpts service in modules/device-gids.nix).
       #   shadow.service    — re-heals immediately before the daily check, so a group created
       #                       between boots cannot leave the check red for a day.
-      wantedBy = [ "multi-user.target" "shadow.service" ];
-      after = [ "userborn.service" "gid-migrate.service" ];
+      wantedBy = [
+        "multi-user.target"
+        "shadow.service"
+      ];
+      after = [
+        "userborn.service"
+        "gid-migrate.service"
+      ];
       before = [ "shadow.service" ];
       serviceConfig = {
         Type = "oneshot";

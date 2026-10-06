@@ -25,8 +25,7 @@ let
 in
 {
   options.nixarch.home.desktop = {
-    enable = lib.mkEnableOption
-      "Arch-specific spawn commands for nixdesktop's session components (requires nixdesktop's home/session.nix in the same home-manager evaluation)";
+    enable = lib.mkEnableOption "Arch-specific spawn commands for nixdesktop's session components (requires nixdesktop's home/session.nix in the same home-manager evaluation)";
 
     polkitAgent = lib.mkOption {
       type = lib.types.nullOr (lib.types.enum (lib.attrNames roles.polkitAgents));
@@ -96,15 +95,19 @@ in
       # `systemd-creds`-encrypted blob), and stating it from a platform backend would be inventing
       # a value rather than translating a role. Set it alongside this, in your own configuration.
       keyring = lib.mkIf (cfg.keyring != null) (
-        if cfg.keyring == "oo7"
-        then {
-          enable = true;
-          oo7 = { enable = true; renderDaemon = false; };
-        }
-        else {
-          enable = true;
-          command = roles.keyrings.${cfg.keyring}.command;
-        }
+        if cfg.keyring == "oo7" then
+          {
+            enable = true;
+            oo7 = {
+              enable = true;
+              renderDaemon = false;
+            };
+          }
+        else
+          {
+            enable = true;
+            command = roles.keyrings.${cfg.keyring}.command;
+          }
       );
     };
   };

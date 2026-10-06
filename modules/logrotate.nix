@@ -98,7 +98,12 @@
 # NO DEFAULT ROTATION POLICY. This module ships no drop-in of its own — `dropins` defaults to
 # `{ }`, a pure no-op beyond installing the package and enabling the timer. What log files get
 # rotated, on what schedule, is an operator decision this module has no business making up.
-{ lib, pkgs, config, ... }:
+{
+  lib,
+  pkgs,
+  config,
+  ...
+}:
 let
   cfg = config.nixarch.logrotate;
   hostPaths = import ../lib/host-path.nix { inherit lib; };
@@ -129,16 +134,13 @@ let
   # Same two-shape acceptance as modules/foreign-service.nix's `configFiles`: a string is literal
   # config content (`text`), a Nix path is a file to install as-is (`source`). `replaceExisting`
   # is unconditional on every entry — see the module header for why.
-  mkDropinEntry = src:
-    { replaceExisting = true; } // (
-      if builtins.isPath src
-      then { source = src; }
-      else { text = src; }
-    );
+  mkDropinEntry =
+    src:
+    { replaceExisting = true; } // (if builtins.isPath src then { source = src; } else { text = src; });
 
-  dropinEntries = lib.mapAttrs'
-    (name: src: lib.nameValuePair "logrotate.d/${name}" (mkDropinEntry src))
-    cfg.dropins;
+  dropinEntries = lib.mapAttrs' (
+    name: src: lib.nameValuePair "logrotate.d/${name}" (mkDropinEntry src)
+  ) cfg.dropins;
 in
 {
   options.nixarch.logrotate = {
@@ -202,39 +204,39 @@ in
     { nixarch.logrotate.enableTimerScript = enableTimerScript; }
 
     (lib.mkIf cfg.enable {
-    nixarch.packages.pacman = [ "logrotate" ];
+      nixarch.packages.pacman = [ "logrotate" ];
 
-    # Drop-ins only. Every value here becomes `text` (a string) or `source` (a Nix path imported
-    # into the store) — never a bare absolute-path string pointing at a live file, which is the
-    # shape the module header dissects at length.
-    environment.etc = dropinEntries;
+      # Drop-ins only. Every value here becomes `text` (a string) or `source` (a Nix path imported
+      # into the store) — never a bare absolute-path string pointing at a live file, which is the
+      # shape the module header dissects at length.
+      environment.etc = dropinEntries;
 
-    systemd.services.nixarch-logrotate-enable-timer = {
-      description = "nixarch: enable logrotate.timer (the pacman-owned unit) once the package is installed";
-      # multi-user.target (not sysinit) so system-manager (re)runs this on a live `switch`, not
-      # only at boot — the same reasoning every other oneshot in this project carries.
-      wantedBy = [ "multi-user.target" ];
-      # THE ORDERING IS THE FIX. `Wants=` rather than `Requires=`: the reconcile unit only exists
-      # when `nixarch.packages.enable` is true, and a `Requires=` on a unit that is not declared
-      # at all would fail the job instead of degrading to "the package had better already be
-      # there", which is what a host managing its packages some other way actually wants.
-      after = [ reconcileUnit ];
-      wants = [ reconcileUnit ];
-      # system-manager injects a nix-store-only PATH (no /usr/bin) into every unit it declares, so
-      # `systemctl` would not resolve on a real box. See lib/host-path.nix for why mkForce is the
-      # only thing that wins here.
-      environment.PATH = lib.mkForce hostPaths.hostPath;
-      serviceConfig = {
-        Type = "oneshot";
-        # NOT RemainAfterExit, unlike the reconciler. system-manager restarts a unit only when
-        # its own store path moved, so a RemainAfterExit oneshot that already succeeded would
-        # never run again and the enable would stop being re-asserted after a hand `systemctl
-        # disable`. Left to go inactive, `system-manager.target` pulls it back up on every
-        # activation, which is what the removed `environment.etc` entry used to give for free.
-        RemainAfterExit = false;
-        ExecStart = "${enableTimerScript}";
+      systemd.services.nixarch-logrotate-enable-timer = {
+        description = "nixarch: enable logrotate.timer (the pacman-owned unit) once the package is installed";
+        # multi-user.target (not sysinit) so system-manager (re)runs this on a live `switch`, not
+        # only at boot — the same reasoning every other oneshot in this project carries.
+        wantedBy = [ "multi-user.target" ];
+        # THE ORDERING IS THE FIX. `Wants=` rather than `Requires=`: the reconcile unit only exists
+        # when `nixarch.packages.enable` is true, and a `Requires=` on a unit that is not declared
+        # at all would fail the job instead of degrading to "the package had better already be
+        # there", which is what a host managing its packages some other way actually wants.
+        after = [ reconcileUnit ];
+        wants = [ reconcileUnit ];
+        # system-manager injects a nix-store-only PATH (no /usr/bin) into every unit it declares, so
+        # `systemctl` would not resolve on a real box. See lib/host-path.nix for why mkForce is the
+        # only thing that wins here.
+        environment.PATH = lib.mkForce hostPaths.hostPath;
+        serviceConfig = {
+          Type = "oneshot";
+          # NOT RemainAfterExit, unlike the reconciler. system-manager restarts a unit only when
+          # its own store path moved, so a RemainAfterExit oneshot that already succeeded would
+          # never run again and the enable would stop being re-asserted after a hand `systemctl
+          # disable`. Left to go inactive, `system-manager.target` pulls it back up on every
+          # activation, which is what the removed `environment.etc` entry used to give for free.
+          RemainAfterExit = false;
+          ExecStart = "${enableTimerScript}";
+        };
       };
-    };
     })
   ];
 }

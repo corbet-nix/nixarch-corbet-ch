@@ -201,6 +201,5 @@
   # tool the reconciler itself depends on as undeclared drift.
   ++ lib.optional (config.nixarch.packages.distro == "cachyos") "paru";
 
-  config.nixarch.packages.aur =
-    lib.optional (config.nixarch.packages.distro != "cachyos") "paru";
+  config.nixarch.packages.aur = lib.optional (config.nixarch.packages.distro != "cachyos") "paru";
 }

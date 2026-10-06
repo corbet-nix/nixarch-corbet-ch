@@ -100,17 +100,19 @@ in
   '';
 
   config = {
-    assertions = [{
-      assertion = !cfg.enable || onCachyos;
-      message = ''
-        nixarch.cachyosSettings.enable is true but nixarch.packages.distro is
-        "${config.nixarch.packages.distro}". This package exists only in CachyOS's own
-        repositories (not in upstream Arch, not in the AUR), so the name would abort the whole
-        `pacman -S` reconcile transaction on a non-CachyOS host and take every other declared
-        package with it. Either set nixarch.packages.distro = "cachyos" if this box really is
-        CachyOS, or leave this option off.
-      '';
-    }];
+    assertions = [
+      {
+        assertion = !cfg.enable || onCachyos;
+        message = ''
+          nixarch.cachyosSettings.enable is true but nixarch.packages.distro is
+          "${config.nixarch.packages.distro}". This package exists only in CachyOS's own
+          repositories (not in upstream Arch, not in the AUR), so the name would abort the whole
+          `pacman -S` reconcile transaction on a non-CachyOS host and take every other declared
+          package with it. Either set nixarch.packages.distro = "cachyos" if this box really is
+          CachyOS, or leave this option off.
+        '';
+      }
+    ];
 
     # Plain listOf at the default priority, same as modules/shelly.nix and
     # modules/cachyos-tools.nix — concatenates with whatever else a consumer's evaluation

@@ -21,7 +21,12 @@
     inputs.nixpkgs.follows = "nixpkgs";
   };
 
-  outputs = { self, nixpkgs, nixhost }:
+  outputs =
+    {
+      self,
+      nixpkgs,
+      nixhost,
+    }:
     let
       forAllSystems = nixpkgs.lib.genAttrs [
         "x86_64-linux"
@@ -64,7 +69,6 @@
         # succeeds, `register` dies on a missing nix-env, and the running system quietly has no
         # GC root. Ships `nixarch-register` to fix it.
         gcroot-guard = ./modules/gcroot-guard.nix;
-
 
         # The Arch half of nixdesktop: resolves the roles nixdesktop declares into real pacman
         # packages. Import alongside nixdesktop.systemManagerModules.desktop, which
@@ -137,7 +141,8 @@
       # Domain modules are null because nixarch does not take them as inputs (R4): the desktop and
       # audio backend checks need sibling checkouts, so they run only in the standalone invocation.
       # The suite reports what it skipped rather than hiding it.
-      checks = forAllSystems (system:
+      checks = forAllSystems (
+        system:
         import ./checks {
           nixpkgs = nixpkgs.outPath;
           inherit system;
@@ -146,8 +151,9 @@
           # Unlike nixdesktop above, nixhost genuinely IS a flake input (see the input comment) --
           # so `nix flake check` gets the real, locked `nixhost.lib.probeFact` here, not a stub.
           probeFact = nixhost.lib.probeFact;
-        });
+        }
+      );
 
-      formatter = forAllSystems (system: nixpkgs.legacyPackages.${system}.nixpkgs-fmt);
+      formatter = forAllSystems (system: nixpkgs.legacyPackages.${system}.nixfmt-rfc-style);
     };
 }

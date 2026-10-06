@@ -59,7 +59,12 @@
 # is completely unaffected. Direction stays one-way: nixiam must never learn
 # this module, or a group name, or a gid — only ever be read from.
 { probeFact }:
-{ lib, pkgs, config, ... }:
+{
+  lib,
+  pkgs,
+  config,
+  ...
+}:
 let
   cfg = config.nixarch.deviceGids;
   ttyCfg = config.nixarch.ttyDevpts;
@@ -102,8 +107,7 @@ let
 in
 {
   options.nixarch = {
-    deviceGidsEnable = lib.mkEnableOption
-      "pinning + migrating the groups listed in nixarch.deviceGids to their canonical gids";
+    deviceGidsEnable = lib.mkEnableOption "pinning + migrating the groups listed in nixarch.deviceGids to their canonical gids";
 
     deviceGids = lib.mkOption {
       type = lib.types.attrsOf lib.types.int;
@@ -122,7 +126,10 @@ in
       # the one hand-written entry for weeks.
       default = { };
       defaultText = lib.literalExpression "config.nixiam.posix.groups or { }";
-      example = { render = 500; video = 501; };
+      example = {
+        render = 500;
+        video = 501;
+      };
       description = ''
         Map of group name -> gid to pin and, if the group already exists under
         a different gid, migrate to via `groupmod`. Include an entry for
@@ -181,13 +188,19 @@ in
     })
     (lib.mkIf (enabled && groupNames != [ ]) {
       # Declaration (correct for fresh accounts).
-      users.groups = lib.genAttrs groupNames (n: { gid = lib.mkForce cfg.${n}; });
+      users.groups = lib.genAttrs groupNames (n: {
+        gid = lib.mkForce cfg.${n};
+      });
 
       # Migration (renumbers pre-existing groups; idempotent no-op once converged).
       systemd.services.gid-migrate = {
         description = "Migrate existing device groups to the gids in nixarch.deviceGids";
         wantedBy = [ "multi-user.target" ];
-        serviceConfig = { Type = "oneshot"; RemainAfterExit = true; ExecStart = "${migrate}"; };
+        serviceConfig = {
+          Type = "oneshot";
+          RemainAfterExit = true;
+          ExecStart = "${migrate}";
+        };
       };
 
       # devpts lockstep — only when the caller pinned `tty`, since without it there is no

@@ -6,13 +6,17 @@
 # protocol, diagnostic and firmware roles; this table answers how the host platform supplies them.
 { lib }:
 let
-  resolve = kind: table: name:
+  resolve =
+    kind: table: name:
     table.${name} or (throw "nixarch audio backend: unsupported ${kind} role `${name}`");
 in
 rec {
   graphs = {
     # `pipewire-audio` supplies the profile/codec payload that is part of PipeWire itself on NixOS.
-    pipewire = [ "pipewire" "pipewire-audio" ];
+    pipewire = [
+      "pipewire"
+      "pipewire-audio"
+    ];
   };
 
   sessionPolicies = {
@@ -39,15 +43,18 @@ rec {
   # unresolvable target in the pacman transaction.
   aurOnly = [ ];
 
-  packagesFor = want:
-    if want == { } then [ ] else
-    lib.unique (
-      resolve "graph" graphs want.graph
-      ++ resolve "session policy" sessionPolicies want.sessionPolicy
-      ++ lib.concatMap (resolve "client protocol" clientProtocols) (want.clientProtocols or [ ])
-      ++ lib.concatMap (resolve "diagnostic" diagnostics) (want.diagnostics or [ ])
-      ++ lib.concatMap (resolve "firmware" firmware) (want.firmware or [ ])
-    );
+  packagesFor =
+    want:
+    if want == { } then
+      [ ]
+    else
+      lib.unique (
+        resolve "graph" graphs want.graph
+        ++ resolve "session policy" sessionPolicies want.sessionPolicy
+        ++ lib.concatMap (resolve "client protocol" clientProtocols) (want.clientProtocols or [ ])
+        ++ lib.concatMap (resolve "diagnostic" diagnostics) (want.diagnostics or [ ])
+        ++ lib.concatMap (resolve "firmware" firmware) (want.firmware or [ ])
+      );
 
   partitionAur = packages: {
     repo = lib.filter (p: !(lib.elem p aurOnly)) packages;

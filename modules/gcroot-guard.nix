@@ -38,7 +38,12 @@
 # ExecStart path reported both `system-manager-42-link` and `system-manager-current` as roots,
 # while previously-activated-but-unregistered `-system-manager` paths in the same store reported
 # zero.
-{ lib, pkgs, config, ... }:
+{
+  lib,
+  pkgs,
+  config,
+  ...
+}:
 let
   cfg = config.nixarch.gcrootGuard;
   paths = import ../lib/host-path.nix { inherit lib; };
@@ -163,10 +168,11 @@ in
         Type = "oneshot";
         RemainAfterExit = true;
         ExecStart =
-          if cfg.failLoudly
-          then "${check}"
+          if cfg.failLoudly then
+            "${check}"
           # `-` prefix: systemd records the failure but does not mark the unit failed.
-          else "-${check}";
+          else
+            "-${check}";
       };
     };
   };

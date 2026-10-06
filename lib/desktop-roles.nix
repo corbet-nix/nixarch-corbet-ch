@@ -31,11 +31,28 @@ rec {
   # descriptions into the one shared prefix everything already reads. Same role, same floor,
   # expressed as packages only because on Arch that is what a package does.
   fileManagers = {
-    thunar = [ "thunar" "tumbler" "gvfs" "thunar-volman" ];
-    nautilus = [ "nautilus" "gvfs" ];
-    dolphin = [ "dolphin" "kio-extras" ];
-    nemo = [ "nemo" "gvfs" ];
-    pcmanfm = [ "pcmanfm-gtk3" "gvfs" ];
+    thunar = [
+      "thunar"
+      "tumbler"
+      "gvfs"
+      "thunar-volman"
+    ];
+    nautilus = [
+      "nautilus"
+      "gvfs"
+    ];
+    dolphin = [
+      "dolphin"
+      "kio-extras"
+    ];
+    nemo = [
+      "nemo"
+      "gvfs"
+    ];
+    pcmanfm = [
+      "pcmanfm-gtk3"
+      "gvfs"
+    ];
   };
 
   polkitAgents = {
@@ -48,7 +65,10 @@ rec {
     polkit-kde-agent = {
       # qt6ct rides along deliberately: this agent is the only Qt component on an otherwise-GTK
       # desktop, and without a Qt platform theme it renders unstyled against everything else.
-      packages = [ "polkit-kde-agent" "qt6ct" ];
+      packages = [
+        "polkit-kde-agent"
+        "qt6ct"
+      ];
       command = "/usr/lib/polkit-kde-authentication-agent-1";
     };
     lxqt-policykit = {
@@ -152,9 +172,18 @@ rec {
     # with X11 integration silently disabled — which surfaces much later as "X11 apps don't
     # start" with nothing obvious to blame.
     xwayland = [ "xwayland-satellite" ];
-    screenshots = [ "grim" "slurp" ];
-    clipboardHistory = [ "cliphist" "wl-clipboard" ];
-    idleAndLock = [ "swayidle" "swaylock" ];
+    screenshots = [
+      "grim"
+      "slurp"
+    ];
+    clipboardHistory = [
+      "cliphist"
+      "wl-clipboard"
+    ];
+    idleAndLock = [
+      "swayidle"
+      "swaylock"
+    ];
     # THE GENERAL BACKEND ONLY. Most Wayland compositors declare a hard dependency on some
     # `xdg-desktop-portal-impl`, so one general-purpose backend is close to mandatory, and gtk is
     # it: file chooser, settings, print, "open with".
@@ -192,7 +221,10 @@ rec {
     # neither belongs in the AUR partition. Note the NixOS side is `pkgs.chromium` and NOT
     # `google-chrome` -- the former is the BSD-3-Clause build that needs no allowUnfree, and the
     # two are different programs, not two names for one.
-    browsers = [ "firefox" "chromium" ];
+    browsers = [
+      "firefox"
+      "chromium"
+    ];
 
     # BOTH application-indicator libraries. See nixdesktop's own `appIndicators` option for the
     # full account; the short version is that they ship different sonames
@@ -205,7 +237,10 @@ rec {
     # is served as a `cachyos-extra-v3` rebuild on a v3 host, which is a rebuild of the Arch repo
     # rather than a derivative-only package), archlinux.org returns one result in `extra` for each,
     # and the AUR RPC returns zero for both. So neither belongs in `aurOnly` below.
-    appIndicators = [ "libappindicator" "libayatana-appindicator" ];
+    appIndicators = [
+      "libappindicator"
+      "libayatana-appindicator"
+    ];
 
     # A graphical duplicate/waste finder. The GUI has its OWN package name here -- the project
     # also ships a headless `czkawka-cli`, which is a separate package and deliberately not
@@ -322,7 +357,12 @@ rec {
     # nixdesktop's table keeps this key deliberately empty and the role is a documented no-op
     # there. Four packages here, zero there, one policy boolean — which is the asymmetry the split
     # is for, stated rather than papered over.
-    gvfsBackends = [ "gvfs-smb" "gvfs-nfs" "gvfs-mtp" "gvfs-gphoto2" ];
+    gvfsBackends = [
+      "gvfs-smb"
+      "gvfs-nfs"
+      "gvfs-mtp"
+      "gvfs-gphoto2"
+    ];
 
     # ── theming ───────────────────────────────────────────────────────────────────────────────
     #
@@ -339,7 +379,11 @@ rec {
     #
     # qt6ct already appears in the `polkit-kde-agent` entry above for its own unrelated reason;
     # `lib.unique` in `packagesFor` makes naming it twice free.
-    theming = [ "nwg-look" "adw-gtk-theme" "qt6ct" ];
+    theming = [
+      "nwg-look"
+      "adw-gtk-theme"
+      "qt6ct"
+    ];
 
     # Synthetic typing -- `wtype`, "xdotool type for wayland" in the package's own description.
     # See nixdesktop's own `syntheticTyping` option for what the capability is for and for why it
@@ -475,14 +519,18 @@ rec {
   # here only when upstream Arch has NO source for it, never merely because a derivative also
   # ships a copy.
   archRepoOn = {
-    cachyos = [ "czkawka-gui" "char-white" ];
+    cachyos = [
+      "czkawka-gui"
+      "char-white"
+    ];
   };
 
   # Partition a resolved package list into what `pacman -S` can take and what needs an AUR helper.
   # Takes the host's declared distro (`nixarch.packages.distro`) so `archRepoOn` above can lift a
   # name back into the pacman half; a caller that has no distro to offer passes "arch", which is
   # the floor and is never wrong in the fatal direction.
-  partitionAur = distro: packages:
+  partitionAur =
+    distro: packages:
     let
       lifted = archRepoOn.${distro} or [ ];
       fromAur = p: lib.elem p aurOnly && !(lib.elem p lifted);
@@ -498,49 +546,55 @@ rec {
   # fallthrough is deliberate: nixdesktop's `fileManager`, `launcher` and `terminal` are
   # free-form strings precisely so a consumer is not gated on this table being exhaustive, and
   # on Arch the role name is usually already the package name.
-  resolve = table: value:
-    if value == null then [ ]
+  resolve =
+    table: value:
+    if value == null then
+      [ ]
     else if table ? ${value} then
       (if lib.isList table.${value} then table.${value} else table.${value}.packages)
-    else [ value ];
+    else
+      [ value ];
 
   # Packages for a resolved `nixdesktop.want`. An empty want (profile disabled) yields nothing.
-  packagesFor = want:
-    if want == { } then [ ] else
-    lib.unique (
-      resolve bars (want.bar or null)
-      ++ resolve notificationDaemons (want.notifications or null)
-      ++ resolve fileManagers (want.fileManager or null)
-      ++ resolve polkitAgents (want.polkitAgent or null)
-      ++ resolve keyrings (want.keyring or null)
-      ++ resolve osds (want.osd or null)
-      ++ resolve inputRemappers (want.input or null)
-      ++ lib.optionals (want.launcher or null != null) [ want.launcher ]
-      ++ lib.optionals (want.terminal or null != null) [ want.terminal ]
+  packagesFor =
+    want:
+    if want == { } then
+      [ ]
+    else
+      lib.unique (
+        resolve bars (want.bar or null)
+        ++ resolve notificationDaemons (want.notifications or null)
+        ++ resolve fileManagers (want.fileManager or null)
+        ++ resolve polkitAgents (want.polkitAgent or null)
+        ++ resolve keyrings (want.keyring or null)
+        ++ resolve osds (want.osd or null)
+        ++ resolve inputRemappers (want.input or null)
+        ++ lib.optionals (want.launcher or null != null) [ want.launcher ]
+        ++ lib.optionals (want.terminal or null != null) [ want.terminal ]
 
-      # ── brightness AND wallpapers, WHICH THIS TABLE SIMPLY DID NOT READ ───────────────────────
-      #
-      # Both have been in nixdesktop's `want` contract all along and were dropped on the floor
-      # here, so a host declaring them got the declaration and not the package. In practice that is
-      # worse than a plainly missing package: a compositor integration may happen to carry a
-      # setter today and stop tomorrow, while `wallpapers` has no other natural provider at all.
-      # Both therefore remain explicit neutral roles rather than passengers on another product.
-      #
-      # Same passthrough shape as `launcher`/`terminal` above and `iconThemes` below, for the same
-      # reason: these option values ARE Arch package names (`brightness` is an enum of them,
-      # `wallpapers` is a list), so there is nothing to look up and a table would only add a second
-      # place to edit for an answer it could not give.
-      ++ lib.optionals (want.brightness or null != null) [ want.brightness ]
-      ++ (want.wallpapers or [ ])
-      # Icon themes: free-form names passed through, exactly like `launcher`/`terminal` above and
-      # `extraComponents` below -- nixdesktop names no theme, so there is no table to look one up
-      # in. They still go through `partitionAur` in ../modules/desktop-backend.nix like every other
-      # name here, which is what lets a theme that only one derivative's repository carries be
-      # handled correctly rather than aborting a plain Arch host's whole pacman transaction.
-      ++ (want.iconThemes or [ ])
-      ++ lib.concatLists (lib.mapAttrsToList
-        (name: pkgs: lib.optionals (want.${name} or false) pkgs)
-        capabilities)
-      ++ (want.extraComponents or [ ])
-    );
+        # ── brightness AND wallpapers, WHICH THIS TABLE SIMPLY DID NOT READ ───────────────────────
+        #
+        # Both have been in nixdesktop's `want` contract all along and were dropped on the floor
+        # here, so a host declaring them got the declaration and not the package. In practice that is
+        # worse than a plainly missing package: a compositor integration may happen to carry a
+        # setter today and stop tomorrow, while `wallpapers` has no other natural provider at all.
+        # Both therefore remain explicit neutral roles rather than passengers on another product.
+        #
+        # Same passthrough shape as `launcher`/`terminal` above and `iconThemes` below, for the same
+        # reason: these option values ARE Arch package names (`brightness` is an enum of them,
+        # `wallpapers` is a list), so there is nothing to look up and a table would only add a second
+        # place to edit for an answer it could not give.
+        ++ lib.optionals (want.brightness or null != null) [ want.brightness ]
+        ++ (want.wallpapers or [ ])
+        # Icon themes: free-form names passed through, exactly like `launcher`/`terminal` above and
+        # `extraComponents` below -- nixdesktop names no theme, so there is no table to look one up
+        # in. They still go through `partitionAur` in ../modules/desktop-backend.nix like every other
+        # name here, which is what lets a theme that only one derivative's repository carries be
+        # handled correctly rather than aborting a plain Arch host's whole pacman transaction.
+        ++ (want.iconThemes or [ ])
+        ++ lib.concatLists (
+          lib.mapAttrsToList (name: pkgs: lib.optionals (want.${name} or false) pkgs) capabilities
+        )
+        ++ (want.extraComponents or [ ])
+      );
 }

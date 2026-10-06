@@ -33,7 +33,12 @@
 # IT DOES NOT DECIDE ANYTHING. Every line it prints is a question for a human: declare it, or
 # remove it. This module has no opinion about which, because the answer depends on whether the
 # thing is wanted -- and that is not a fact any package database contains.
-{ config, lib, pkgs, ... }:
+{
+  config,
+  lib,
+  pkgs,
+  ...
+}:
 let
   cfg = config.nixarch.packages;
   hostPaths = import ../lib/host-path.nix { inherit lib; };
