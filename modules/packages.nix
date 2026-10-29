@@ -400,8 +400,34 @@ let
             else
               echo "nixarch-packages: WARNING AUR batch install failed -- falling back to one ${lib.escapeShellArg cfg.aurHelper} invocation per package to isolate which one(s) actually failed" >&2
               failed_aur=()
+              # One attempt for one package; the helper's output is captured so that a SOURCE
+              # CHECKSUM failure can be told apart from any other build failure, then replayed to
+              # the journal unchanged. Sets aur_one_rc / aur_one_out.
+              aur_install_one() {
+                local captured
+                captured=$(runuser -u ${lib.escapeShellArg cfg.aurUser} -- ${lib.escapeShellArg cfg.aurHelper} -S --needed --noconfirm "''${assume_args[@]}" "$1" 2>&1; echo "nixarch-rc=$?")
+                aur_one_rc=''${captured##*nixarch-rc=}
+                aur_one_out=''${captured%nixarch-rc=*}
+                printf '%s\n' "$aur_one_out"
+              }
               for pkg in "''${aur_pkgs[@]}"; do
-                if runuser -u ${lib.escapeShellArg cfg.aurUser} -- ${lib.escapeShellArg cfg.aurHelper} -S --needed --noconfirm "''${assume_args[@]}" "$pkg"; then
+                aur_install_one "$pkg"
+                ${lib.optionalString (cfg.aurHelper == "paru") ''
+                  # A checksum failure on a package whose PKGBUILD upstream changed in place (the
+                  # AUR maintainer re-published the same pkgver with new sums: lmstudio-bin,
+                  # 2026-10-29) is usually paru's CACHED CLONE being stale, not a bad package:
+                  # refresh that clone and retry ONCE. Any other failure, and a second failure,
+                  # are reported exactly as before.
+                  if [ "$aur_one_rc" -ne 0 ] && printf '%s' "$aur_one_out" | grep -qiE 'did not pass the validity check|failure while verifying source|checksum'; then
+                    aur_clone="$(getent passwd ${lib.escapeShellArg cfg.aurUser} | cut -d: -f6)/.cache/paru/clone/$pkg"
+                    if [ -d "$aur_clone" ]; then
+                      echo "nixarch-packages: AUR package $pkg failed a source checksum -- refreshing the cached clone $aur_clone and retrying once" >&2
+                      find "$aur_clone" -mindepth 1 -delete && rmdir "$aur_clone"
+                      aur_install_one "$pkg"
+                    fi
+                  fi
+                ''}
+                if [ "$aur_one_rc" -eq 0 ]; then
                   echo "nixarch-packages: AUR package installed -> $pkg"
                 else
                   echo "nixarch-packages: WARNING AUR package FAILED -> $pkg" >&2

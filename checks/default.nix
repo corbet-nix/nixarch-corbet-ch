@@ -264,6 +264,15 @@ let
     };
   };
   aurWithUserText = pkgsAurWithUser.nixarch.packages.reconcileScript.text;
+  aurYayText =
+    (evalPackages {
+      nixarch.packages = {
+        enable = true;
+        aur = [ "zoom" ];
+        aurUser = "julian";
+        aurHelper = "yay";
+      };
+    }).nixarch.packages.reconcileScript.text;
   # `aurUser` left at its null default: the whole fallback branch is compiled OUT, not merely
   # unreachable -- `pkgsDeclared` already covers `aur = [ "yay" ]` with no `aurUser` set.
   noAurUserText = pkgsDeclared.nixarch.packages.reconcileScript.text;
@@ -504,6 +513,28 @@ let
     (check "packages/aur-partial-failure-exits-non-zero" (
       lib.hasInfix "reconcile_failed:-0" aurWithUserText && lib.hasInfix "exit 1" aurWithUserText
     ) "reconcileScript.text does not exit non-zero on a tracked AUR failure")
+
+    # A source-checksum failure of one AUR package under paru refreshes that package's cached
+    # clone and retries ONCE (lmstudio-bin, 2026-10-29: a stale clone reported a bad checksum after
+    # upstream re-published the same pkgver). The retry is scoped to the checksum signature, to
+    # paru (the only helper whose clone cache layout is known), and happens once.
+    (check "packages/aur-checksum-failure-refreshes-clone-and-retries-once" (
+      lib.hasInfix "did not pass the validity check" aurWithUserText
+      && lib.hasInfix ".cache/paru/clone/$pkg" aurWithUserText
+      && lib.hasInfix "refreshing the cached clone" aurWithUserText
+      && lib.hasInfix "retrying once" aurWithUserText
+      && builtins.length (lib.splitString "refreshing the cached clone" aurWithUserText) == 2
+    ) "reconcileScript.text lacks the stale-clone refresh-and-retry-once step (or it appears more than once)")
+
+    (check "packages/aur-clone-refresh-is-paru-only" (
+      !(lib.hasInfix "refreshing the cached clone" aurYayText)
+    ) "reconcileScript.text emits the paru clone refresh for another AUR helper")
+
+    (check "packages/aur-failure-is-still-reported-after-the-retry" (
+      lib.hasInfix "aur_install_one \"$pkg\"" aurWithUserText
+      && lib.hasInfix "aur_one_rc" aurWithUserText
+      && lib.hasInfix "failed_aur+=" aurWithUserText
+    ) "reconcileScript.text no longer reports a package that failed after the retry")
 
     # `aurUser == null` compiles OUT the whole AUR branch (including the fallback added by this
     # step) in favour of a loud skip warning -- not merely a fallback that never gets reached.
