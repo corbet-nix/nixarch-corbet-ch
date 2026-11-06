@@ -17,7 +17,7 @@
   # sees an ordinary module function and never needs to know `probeFact` exists.
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
   inputs.nixhost = {
-    url = "git+https://git.corbet.ch/corbet-nix/nixhost-corbet-ch.git?allRefs=1";
+    url = "git+https://git.corbet.ch/corbet-nix/nixhost-corbet-ch.git";
     inputs.nixpkgs.follows = "nixpkgs";
   };
 
