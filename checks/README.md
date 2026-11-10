@@ -59,7 +59,10 @@ it. Stubbing it would only prove that this module writes the options it writes.
   The same static-text treatment covers the **sync-database policy** (`syncDbPolicy`), which
   selects between three quite different scripts at eval time. Pinned: the default is
   `"require-fresh"` and never upgrades the host; `"full-upgrade"` really does render
-  `pacman -Syu --noconfirm` and announces itself; **no policy renders a bare `pacman -Sy`**, which
+  `pacman -Syu --noconfirm` and announces itself; `"upgrade-on-demand"` renders the same
+  upgrade but only inside a `repo_missing` branch computed from the repository list alone (never the
+  AUR list), judges groups by their members, aborts when the upgrade fails, and precedes the install;
+  both upgrading policies pass the `assumeInstalled` overrides to the upgrade; **no policy renders a bare `pacman -Sy`**, which
   is the partial-upgrade footgun and the reflex fix this module deliberately does not offer; the
   freshness gate is conditional on `pacman -T` reporting something actually missing, and lands
   *before* the install rather than after it (an order, checked with offsets, not just presence);

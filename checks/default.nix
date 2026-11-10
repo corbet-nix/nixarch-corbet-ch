@@ -298,6 +298,10 @@ let
   requireFreshText = syncPolicyText "require-fresh" { };
   fullUpgradeText = syncPolicyText "full-upgrade" { };
   ignoreText = syncPolicyText "ignore" { };
+  onDemandText = syncPolicyText "upgrade-on-demand" { };
+  # the gate of `upgrade-on-demand` alone, so an assertion about what it does cannot be satisfied by
+  # the steps that follow it (the install steps mention `pacman -S` and `aur_pkgs` too)
+  onDemandGate = infixBetween "# THE MIDDLE ANSWER" "# --- 1. official-repo packages" onDemandText;
   customMaxAgeText = syncPolicyText "require-fresh" { syncDbMaxAge = 3600; };
 
   # Just the operator-facing abort, from the first word of the message to the `exit 1` that ends
@@ -585,6 +589,7 @@ let
       (lib.all (t: !(lib.hasInfix "pacman -Sy " t) && !(lib.hasInfix "pacman -Sy\n" t)) [
         requireFreshText
         fullUpgradeText
+        onDemandText
         ignoreText
       ])
       "reconcileScript.text contains a bare `pacman -Sy` under at least one syncDbPolicy -- that is the partial-upgrade footgun, see nixarch.packages.syncDbPolicy"
@@ -642,6 +647,83 @@ let
       "reconcileScript.text (full-upgrade): no `pacman -Syu --noconfirm`, or it does not announce itself as a full system upgrade"
     )
 
+    # `upgrade-on-demand`: a full upgrade, but only for a declared REPOSITORY package that is missing.
+    (check "packages/upgrade-on-demand-upgrades-only-when-a-repo-package-is-missing"
+      (
+        lib.hasInfix ''repo_missing=$(missing_repo_entries)'' onDemandGate
+        && lib.hasInfix ''if [ -n "$repo_missing" ]; then'' onDemandGate
+        && lib.hasInfix "pacman -Syu --noconfirm" onDemandGate
+        && lib.hasInfix "FULL SYSTEM UPGRADE" onDemandGate
+        && (
+          let
+            guardIdx = firstInfixIndex ''if [ -n "$repo_missing" ]; then'' onDemandGate;
+            syuIdx = firstInfixIndex "pacman -Syu --noconfirm" onDemandGate;
+          in
+          guardIdx != null && syuIdx != null && guardIdx < syuIdx
+        )
+      )
+      "reconcileScript.text (upgrade-on-demand): `pacman -Syu` is not inside the `repo_missing` branch. got: ${builtins.toJSON onDemandGate}"
+    )
+
+    # The reason the trigger is repository-only: an AUR package that can never build stays missing
+    # forever, and counting it would make this policy a full upgrade on every activation.
+    (check "packages/upgrade-on-demand-trigger-ignores-the-aur-list"
+      (
+        lib.hasInfix ''done < <(pacman -T -- "''${pacman_pkgs[@]}"'' onDemandGate
+        && !(lib.hasInfix "aur_pkgs" onDemandGate)
+        && !(lib.hasInfix "want_pkgs" onDemandGate)
+      )
+      "reconcileScript.text (upgrade-on-demand): the upgrade trigger reads something other than the repository list"
+    )
+
+    # `pacman -T` knows no groups: without this a declared group is missing forever and the policy
+    # degenerates into `full-upgrade`.
+    (check "packages/upgrade-on-demand-judges-groups-by-their-members"
+      (
+        lib.hasInfix "pacman -Sqg -- " onDemandGate && lib.hasInfix "pacman -T -- $members" onDemandGate
+      )
+      "reconcileScript.text (upgrade-on-demand): an unsatisfied entry is not expanded as a group before it counts as missing"
+    )
+
+    # Never install against the stale database after a failed upgrade: that is the partial upgrade.
+    (check "packages/upgrade-on-demand-aborts-when-the-upgrade-fails"
+      (
+        lib.hasInfix "if ! pacman -Syu --noconfirm" onDemandGate
+        && lib.hasInfix "cannot be installed without a partial upgrade" onDemandGate
+        && lib.hasInfix "exit 1" onDemandGate
+      )
+      "reconcileScript.text (upgrade-on-demand): a failed `pacman -Syu` does not stop the reconcile before the install steps"
+    )
+
+    (check "packages/upgrade-on-demand-precedes-the-install"
+      (
+        let
+          gateIdx = firstInfixIndex "pacman -Syu --noconfirm" onDemandText;
+          installIdx = firstInfixIndex "pacman -S --needed --noconfirm" onDemandText;
+        in
+        gateIdx != null && installIdx != null && gateIdx < installIdx
+      )
+      "reconcileScript.text (upgrade-on-demand): the upgrade does not precede the install"
+    )
+
+    # The upgrade re-resolves every installed package, so it needs the same dependency overrides as
+    # the install steps (bitwarden-cli's stricter nodejs-lts-jod dependency is the live example).
+    (check "packages/upgrading-policies-pass-the-assumed-installed-overrides"
+      (lib.all (t: lib.hasInfix ''pacman -Syu --noconfirm "''${assume_args[@]}"'' t) [
+        fullUpgradeText
+        onDemandText
+      ])
+      "reconcileScript.text: `pacman -Syu` is run without the assumeInstalled overrides under an upgrading policy"
+    )
+
+    (check "packages/upgrade-on-demand-never-upgrades-unprompted"
+      (
+        !(lib.hasInfix "pacman -Syu --noconfirm" requireFreshText)
+        && !(lib.hasInfix "pacman -Syu --noconfirm" ignoreText)
+      )
+      "reconcileScript.text: a non-upgrading policy renders `pacman -Syu`"
+    )
+
     # Positive control for the two above: the default policy must NOT quietly upgrade the box.
     (check "packages/require-fresh-never-upgrades-the-host"
       (!(lib.hasInfix "pacman -Syu --noconfirm" requireFreshText))
@@ -662,6 +744,7 @@ let
       (lib.all (t: lib.hasInfix "If the errors above are 404s" t && lib.hasInfix "newest .db under" t) [
         requireFreshText
         fullUpgradeText
+        onDemandText
         ignoreText
       ])
       "reconcileScript.text: a failed step-1 transaction does not report the sync-database age under every syncDbPolicy"

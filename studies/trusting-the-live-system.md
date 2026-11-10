@@ -134,7 +134,7 @@ So there is no single right answer, which makes it a policy, not a default.
 
 ### What was done
 
-`nixarch.packages.syncDbPolicy`, three values, plus two layers of defence.
+`nixarch.packages.syncDbPolicy`, four values, plus two layers of defence.
 
 **Layer 1 — a pre-flight gate, scoped to the runs that can actually fail.** Under the default
 `"require-fresh"`, the reconciler asks whether any declared package is genuinely missing
@@ -153,8 +153,17 @@ the databases actually are alongside the sentence "if the errors above are 404s,
 and not the mirrors". This layer cannot false-alarm, and it is what guarantees the mystery is gone
 regardless of how the threshold is tuned.
 
+`"upgrade-on-demand"` is the middle answer, added after a host whose 30-hour-old database passed
+the 48-hour gate and still 404ed (a CachyOS repository is republished daily, and nothing upgraded
+that host between manual upgrades): when a declared *repository* package is missing it runs
+`pacman -Syu --noconfirm` before installing, announces that it is a full system upgrade, and aborts
+if the upgrade fails; with nothing missing it contacts no mirror and upgrades nothing. A missing AUR
+package does not trigger it (one that can never build would upgrade the host on every activation),
+and a declared group is judged by its members (`pacman -T` does not know groups, so a group would
+read as permanently missing and fire the upgrade on every run).
 `"full-upgrade"` runs `pacman -Syu --noconfirm` itself and announces in the journal that it is a
-full system upgrade. `"ignore"` drops layer 1 and keeps layer 2. **No policy offers a bare `-Sy`**:
+full system upgrade. Both upgrading policies hand `assumeInstalled` to the upgrade, because an
+upgrade re-resolves every installed package. `"ignore"` drops layer 1 and keeps layer 2. **No policy offers a bare `-Sy`**:
 it is strictly worse than `full-upgrade` in every situation where it would appear to help, and
 `checks/default.nix` asserts the literal never appears in the generated script under any policy.
 

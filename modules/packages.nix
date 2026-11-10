@@ -276,8 +276,65 @@ let
           # is safe. Say plainly in the log what it is about to do: on a workstation this can pull
           # a kernel, a Mesa or a libc bump, which is a much larger action than "converge the
           # declared list" and should never be a surprise in a journal.
+          #
+          # The dependency overrides (`assumeInstalled`) ride along: they are how this host tells
+          # pacman that a stricter packaged dependency is satisfied (see that option), and an
+          # upgrade that re-resolves the same package without them fails on exactly the conflict
+          # the install steps below were taught to step around.
           echo "nixarch-packages: syncDbPolicy = full-upgrade -- running \`pacman -Syu\` before converging. This is a FULL SYSTEM UPGRADE of this host, not a database refresh, and it can include kernel/graphics/libc updates."
-          pacman -Syu --noconfirm
+          pacman -Syu --noconfirm "''${assume_args[@]}"
+        ''
+      else if cfg.syncDbPolicy == "upgrade-on-demand" then
+        ''
+          # THE MIDDLE ANSWER: a full upgrade, but only when there is something to converge.
+          # `require-fresh` can only REFUSE (and its age threshold is a heuristic: a database 30 hours
+          # old passed it and the install still 404ed, because a CachyOS repository is republished
+          # daily); `full-upgrade` upgrades the host on every activation and every boot whether or not
+          # anything was declared. A declared package ADDITION is the one event that really needs a
+          # fresh database, and Arch's only supported way to get one is `-Syu`, so that is what this
+          # runs -- never `-Sy`, which is the partial upgrade.
+          #
+          # THE TRIGGER IS A MISSING REPOSITORY PACKAGE, NOT AN AUR ONE. Repository entries are what
+          # the fetch below resolves through the database. An AUR package that cannot be built (an
+          # upstream URL that 404s, an orphaned recipe) stays "missing" forever, and counting it would
+          # turn this policy into a full upgrade on every activation -- the very behaviour it exists
+          # to avoid. AUR names still install afterwards, against the database this step just
+          # refreshed whenever a repository entry was also missing.
+          #
+          # `pacman -T` prints the arguments NOT satisfied by an installed package (it resolves
+          # `provides`) and exits non-zero when there are any, so the `|| true` is load-bearing under
+          # `set -e`. It does NOT understand group names: a declared group always reads as missing, and
+          # one such entry would make this gate fire on every run. So an unsatisfied entry that is a
+          # group (`pacman -Sqg` lists members) is judged by its members instead. Only the entries
+          # `-T` already reported are looked up, so the steady state is one `pacman -T` and nothing else.
+          missing_repo_entries() {
+            local m members
+            while IFS= read -r m; do
+              [ -n "$m" ] || continue
+              members=$(pacman -Sqg -- "$m" 2>/dev/null || true)
+              if [ -n "$members" ]; then
+                # word splitting is the point: one member per line
+                pacman -T -- $members 2>/dev/null || true
+              else
+                printf '%s\n' "$m"
+              fi
+            done < <(pacman -T -- "''${pacman_pkgs[@]}" 2>/dev/null || true)
+          }
+
+          repo_missing=""
+          if [ ''${#pacman_pkgs[@]} -gt 0 ]; then
+            repo_missing=$(missing_repo_entries)
+          fi
+
+          if [ -n "$repo_missing" ]; then
+            echo "nixarch-packages: syncDbPolicy = upgrade-on-demand -- these declared repository package(s) are not installed, so this reconcile has to fetch from a mirror:"
+            printf 'nixarch-packages:   %s\n' $repo_missing
+            echo "nixarch-packages: converging them through \`pacman -Syu\`. This is a FULL SYSTEM UPGRADE of this host, not a database refresh (a bare \`pacman -Sy\` would be a partial upgrade), and it can include kernel/graphics/libc updates. It runs only because a declared package is missing; a reconcile with nothing missing never upgrades."
+            if ! pacman -Syu --noconfirm "''${assume_args[@]}"; then
+              echo "nixarch-packages: ABORTING -- \`pacman -Syu\` failed, so the declared package(s) above cannot be installed without a partial upgrade. Read the pacman errors above, fix the upgrade (a held package, a conflict, an unreachable or unsigned repository), then re-run activation." >&2
+              exit 1
+            fi
+          fi
         ''
       else
         ''
@@ -310,7 +367,7 @@ let
               printf 'nixarch-packages:   %s\n' $missing >&2
               echo "nixarch-packages: A stale database names package FILE VERSIONS that mirrors no longer carry -- mirrors keep only the current build. Installing from it fails with a 404 on a .pkg.tar.zst from EVERY mirror in turn, which reads like a broken mirror or a bad package and is neither. This gate exists so that cause is named instead of guessed at." >&2
               echo "nixarch-packages: FIX: run a full system upgrade on this host by hand -- \`pacman -Syu\` -- then re-run activation. Do NOT run a bare \`pacman -Sy\`: refreshing the databases without upgrading is Arch's classic partial upgrade, and it leaves newly installed packages linked against libraries this box does not have." >&2
-              echo "nixarch-packages: Knobs, if this host wants a different answer: nixarch.packages.syncDbMaxAge widens the window; syncDbPolicy = \"full-upgrade\" makes this reconciler run \`pacman -Syu\` itself on every activation; syncDbPolicy = \"ignore\" removes the check." >&2
+              echo "nixarch-packages: Knobs, if this host wants a different answer: nixarch.packages.syncDbMaxAge widens the window; syncDbPolicy = \"upgrade-on-demand\" makes this reconciler run \`pacman -Syu\` itself, only when a declared package is missing; syncDbPolicy = \"full-upgrade\" does it on every activation; syncDbPolicy = \"ignore\" removes the check." >&2
               exit 1
             fi
           fi
@@ -618,6 +675,7 @@ in
     syncDbPolicy = lib.mkOption {
       type = lib.types.enum [
         "require-fresh"
+        "upgrade-on-demand"
         "full-upgrade"
         "ignore"
       ];
@@ -656,11 +714,30 @@ in
         database's age compared against `syncDbMaxAge`, and a stale one aborts the reconcile with
         a message naming staleness as the cause and `pacman -Syu` as the operator's fix.
 
+        `"upgrade-on-demand"` — converge a declared package ADDITION through a full upgrade, and
+        do nothing otherwise. When a declared repository package is missing (judged exactly as
+        `require-fresh` judges it, except that a declared GROUP is judged by its members, so one
+        never reads as permanently missing), the reconciler runs `pacman -Syu --noconfirm` before
+        installing, logs that it is a full system upgrade, and aborts if the upgrade fails — it
+        never falls back to installing against the stale database. With nothing missing it
+        contacts no mirror and upgrades nothing, which is the steady-state reconcile on every
+        activation and every boot. Missing AUR packages do not trigger it: one that can never be
+        built would otherwise upgrade the host on every activation. The right answer for a host
+        that should follow the rolling release when its declarations ask for it, and whose
+        owner does not want a surprise upgrade on every activation (`"full-upgrade"`) or a red
+        unit until someone upgrades by hand (`"require-fresh"`). It is still a full upgrade at
+        an arbitrary activation, so do not set it on a machine whose kernel or graphics stack
+        must only move deliberately.
+
         `"full-upgrade"` — the reconciler runs `pacman -Syu --noconfirm` itself before converging.
         Honest about what it is: a full system upgrade of this host on every activation, logged
         as such. Reasonable on a server or a container that is expected to track the rolling
         release anyway; think hard before setting it on a machine whose graphics stack or kernel
         you would rather bump deliberately.
+
+        Both upgrading policies pass `assumeInstalled` to `pacman -Syu`: an upgrade re-resolves
+        every installed package, and one whose packaged dependency is stricter than the program's
+        real runtime fails there on the same conflict the install steps are told to step around.
 
         `"ignore"` — no age check at all. For a host where something else owns database freshness
         and is known to have run recently, or a container resolving against a database the host
@@ -675,8 +752,8 @@ in
       example = 86400;
       description = ''
         How old pacman's newest sync database may be, in seconds, before `syncDbPolicy =
-        "require-fresh"` refuses to install a package that is not present yet. Ignored by the
-        other two policies.
+        "require-fresh"` refuses to install a package that is not present yet. Ignored by every
+        other policy.
 
         Default 172800 (48 hours). There is no age below which a 404 is impossible — a package
         rebuilt an hour ago already invalidates the file name an hour-old database carries — so
