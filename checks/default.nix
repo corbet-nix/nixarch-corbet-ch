@@ -260,7 +260,7 @@ let
         "yay"
         "zoom"
       ];
-      aurUser = "julian";
+      aurUser = "builder";
     };
   };
   aurWithUserText = pkgsAurWithUser.nixarch.packages.reconcileScript.text;
@@ -269,7 +269,7 @@ let
       nixarch.packages = {
         enable = true;
         aur = [ "zoom" ];
-        aurUser = "julian";
+        aurUser = "builder";
         aurHelper = "yay";
       };
     }).nixarch.packages.reconcileScript.text;
@@ -289,7 +289,7 @@ let
         enable = true;
         pacman = [ "git" ];
         aur = [ "yay" ];
-        aurUser = "julian";
+        aurUser = "builder";
         syncDbPolicy = policy;
       }
       // extra;
@@ -497,7 +497,7 @@ let
     # command in this position is exactly what let `set -eu` kill the whole reconcile on one bad
     # AUR package (see modules/packages.nix's header comment on this step).
     (check "packages/aur-batch-attempt-is-if-guarded-not-bare"
-      (lib.hasInfix "if runuser -u julian -- paru -S --needed --noconfirm" aurWithUserText)
+      (lib.hasInfix "if runuser -u builder -- paru -S --needed --noconfirm" aurWithUserText)
       "reconcileScript.text did not contain an `if`-guarded runuser invocation"
     )
 

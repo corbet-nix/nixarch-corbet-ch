@@ -48,8 +48,8 @@
     # only; it does not rebuild anything itself.
     "rebuild-detector"
 
-    # `arch-chroot`, `genfstab`, `pacstrap`. Reported installed today on the container host
-    # (corbet-archlxc); confirmed ABSENT here on the Elitebook laptop (`pacman -Qi
+    # `arch-chroot`, `genfstab`, `pacstrap`. Reported installed today on the desktop container;
+    # confirmed ABSENT here on the Elitebook laptop (`pacman -Qi
     # arch-install-scripts` — not found). So this is not currently a uniform fact about the
     # fleet, only a uniform declaration. Its use is provisioning and disaster recovery
     # (building/chrooting into a new or broken install), not daily operation, which is why a
