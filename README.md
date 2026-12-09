@@ -1,519 +1,372 @@
 # nixarch
 
-Arch/AUR's rolling breadth, Nix's declarative config. Reproducible, software-rich workstations for ML engineers and data scientists.
+`nixarch` makes an Arch-family (Arch or CachyOS) machine manageable from Nix. It
+exports `system-manager` modules that converge the installed pacman/AUR package
+set to a declared list and add the Arch-specific system plumbing those modules
+need, a Home Manager module class for the user layer, and a NixOS class for the
+two modules that carry over unchanged. It does not replace the distribution: the
+running system remains Arch/CachyOS, and pacman remains the package manager.
 
-## Vision
+The flake is an early scaffold (`pre-alpha`). Its exported `lib` attribute is
+currently empty; modules are exported individually as described below.
 
-**nixarch** merges Arch/AUR's rolling package access (nearly all software,
-lands faster than nixpkgs) with Nix's declarative system and user layers,
-enabling reproducible workstations without switching to NixOS. Prototype
-AI-engineer machines: access to nearly everything, tidied and reproducible.
+## Flake outputs
 
-The goal is a reusable base layer built on real, working modules across both
-system and user layers:
+| Output | Names | Purpose |
+|---|---|---|
+| `systemManagerModules` | `gshadow-sync`, `device-gids`, `packages`, `packages-audit`, `base-packages`, `foreign-service`, `logrotate`, `gcroot-guard`, `desktop-backend`, `audio-backend`, `shelly`, `cachyos-tools`, `cachyos-settings` | Modules for a `system-manager` configuration. |
+| `nixosModules` | `gshadow-sync`, `device-gids`, `default` (`gshadow-sync`) | The same modules for NixOS, where the underlying mechanisms are identical. |
+| `homeManagerModules` | `shell`, `dev`, `desktop`, `audio` | Modules for a Home Manager configuration. |
+| `checks.<system>.eval-checks` | one derivation per system | Evaluation-time regression checks; see [Checks and tests](#checks-and-tests). |
+| `formatter.<system>` | `nixfmt-rfc-style` | Formatter for `x86_64-linux` and `aarch64-linux`. |
 
-- **`packages`** — the core USP. Declarative access to Arch's entire rolling
-  AUR breadth. Declare packages once, get them reproducibly across machines
-  via Nix without abandoning Arch's "nearly everything" package culture.
-- **System layer via `system-manager`** — services, system files, and
-  foundational modules (`device-gids`, `gshadow-sync`, `foreign-service`)
-  solving Arch/userborn quirks and declaring pacman services as data.
-- **User layer via `home-manager`** — shell environment (`shell` module:
-  fish, starship, zoxide, fzf) and development tools (`dev` module: git
-  config and direnv/nix-direnv). Lean and config-only; packages come from
-  the system layer.
-- **`desktop-backend`** — the Arch resolution layer for [nixdesktop][nixdesktop]:
-  turns platform-neutral desktop *roles* into real pacman packages. The only
-  place in the project that knows a desktop package name.
-- **`audio-backend`** — the Arch resolution layer for [NixAudio][nixaudio]:
-  turns semantic graph requirements into pacman packages and supplies the
-  foreign-system command paths the portable module deliberately cannot name.
-
-### Scope
-
-nixarch's job is **making an Arch box Nix-manageable** — paving the way for
-system-manager and home-manager to work on a distro neither was built for, and
-declaring the package set they sit on top of. Everything here should be some
-part of that.
-
-That is a boundary as much as a mission. Domains that merely *run on* such a
-box belong in their own modules, not this one — a Wayland desktop
-([nixdesktop][nixdesktop]) is a different domain that happened to start life
-here, and its modules moved out once that was clear. What stays is what a
-consumer needs regardless of what they then run: package convergence, the
-system/user layer plumbing, and the Arch-specific quirks that otherwise cost
-each user the same afternoon.
-
-## Status
-
-**Pre-alpha, system and home-manager layers both real.** This repository is being extracted
-from machines that actually run this way daily — one module at a time — not
-a toy demo or marketing page. As of this writing:
-
-- Working modules have landed across both layers:
-  - **System layer:** `packages` (declarative Arch/AUR access — the core USP),
-    `device-gids` (stable device group ids, with optional devpts lockstep),
-    `gshadow-sync` (heals `/etc/gshadow` after `userborn` writes `/etc/group`),
-    `foreign-service` (declarative config over pacman systemd units),
-    `gcroot-guard` (catches the activated-but-unregistered generation),
-    `desktop-backend` (resolves nixdesktop roles into Arch packages),
-    `audio-backend` (resolves NixAudio roles and its transport bridge),
-    `shelly` (nixarch's own opinionated package: a graphical pacman/AUR front-end),
-    `cachyos-tools` (CachyOS's own update notifier, welcome app, kernel GUI and
-    package installer, four independent `enable`s, distro-gated), and
-    `cachyos-settings` (that distro's whole-system tuning profile, kept as a
-    deliberate base layer under a host's own declarations).
-  - **Home-manager layer:** `shell` (fish, starship, zoxide, fzf bundle),
-    `dev` (git config and direnv/nix-direnv integration), `desktop`
-    (Arch spawn commands for nixdesktop's session components), and `audio`
-    (foreign-system command paths for NixAudio's user units).
-- Each module is real, working code with documented options. Not speculative;
-  the patterns run daily in production.
-- Home-manager modules are lean and config-only; packages source from the
-  system layer.
-- Still **not built**: integration test suite or end-to-end example machine config.
-
-What's landed is usable today on its own (see Usage below). What's missing is
-the integration, testing, and documentation needed to make the entire stack
-consumable as a single drop-in base for a new machine.
+`device-gids` is exported as a module function with `probeFact` from the
+`nixhost` input closed over, so consumers import it like any other module and do
+not need to know about that input.
 
 ## Usage
 
-These are plain `system-manager` modules (and `gshadow-sync` is also a plain
-NixOS module — see below). Import them as regular nixpkgs modules: add nixarch
-to your system-manager flake as an input, then reference them in your
-configuration.
+Add nixarch as a flake input and import the modules you want. The
+`systemManagerModules` class targets `system-manager`; `nixosModules` targets a
+NixOS configuration; `homeManagerModules` targets Home Manager.
 
-### gshadow-sync
-
-Heals `/etc/gshadow` inconsistencies that arise when `userborn` writes
-`/etc/group` but not `/etc/gshadow`. See [`studies/gshadow-under-userborn.md`](studies/gshadow-under-userborn.md)
-for the full rationale.
-
-Add to your system-manager configuration:
+### system-manager
 
 ```nix
 {
-  imports = [ inputs.nixarch.systemManagerModules.gshadow-sync ];
-  
-  nixarch.gshadowSync.enable = true;
-}
-```
-
-That's all — once enabled, it runs idempotently on every boot and when you
-call `system-manager switch`, plus it hooks into `shadow.service` to re-heal
-before the daily check.
-
-### device-gids
-
-Pins shared device groups (render, video, input, tty, etc.) to stable,
-caller-chosen gids. Automatically migrates pre-existing groups via `groupmod`
-if they land at a different gid, and includes an optional devpts lockstep
-to keep `/dev/pts` in sync when remumbering `tty`.
-
-Add to your system-manager configuration:
-
-```nix
-{
-  imports = [ inputs.nixarch.systemManagerModules.device-gids ];
-  
-  nixarch.deviceGidsEnable = true;
-  
-  # Map group name to its canonical gid.
-  # Including "tty" also enables the /dev/pts remount service.
-  nixarch.deviceGids = {
-    render = 500;  # DRI devices
-    video = 501;   # GPU, framebuffer
-    input = 502;   # Input devices
-    tty = 503;     # Pseudo-terminals (triggers devpts lockstep)
+  inputs = {
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+    nixarch.url = "github:corbet-nix/nixarch-corbet-ch";
+    nixarch.inputs.nixpkgs.follows = "nixpkgs";
+    system-manager.url = "github:numtide/system-manager";
+    system-manager.inputs.nixpkgs.follows = "nixpkgs";
   };
-  
-  # Optional: customize devpts mount modes (defaults shown).
-  # Only used if "tty" is in deviceGids above.
-  nixarch.ttyDevpts.mode = "620";
-  nixarch.ttyDevpts.ptmxmode = "666";
+
+  outputs = { self, nixarch, system-manager, ... }: {
+    systemConfigs.example = system-manager.lib.makeSystemConfig {
+      modules = [
+        nixarch.systemManagerModules.packages
+        nixarch.systemManagerModules.base-packages
+        nixarch.systemManagerModules.gshadow-sync
+        nixarch.systemManagerModules.device-gids
+
+        {
+          nixarch.packages = {
+            enable = true;
+            pacman = [ "git" "vim" "tmux" ];
+            aur = [ "some-aur-package" ];
+            aurUser = "builder";
+          };
+
+          nixarch.gshadowSync.enable = true;
+
+          nixarch.deviceGidsEnable = true;
+          nixarch.deviceGids = {
+            render = 500;
+            video = 501;
+            input = 502;
+            tty = 503;
+          };
+        }
+      ];
+    };
+  };
 }
 ```
 
-The module has no opinion on the actual gid numbers — those are entirely
-your choice. An empty `deviceGids` map makes it a no-op.
+An AUR helper (default `paru`) must already be installed and `aurUser` must be a
+non-root account with passwordless sudo for that helper. `nixarch` does not
+bootstrap either.
 
-### packages
-
-Declarative access to Arch/AUR packages. Declare package lists once, apply
-reproducibly across machines via Nix without switching distros.
+### Home Manager
 
 ```nix
 {
-  imports = [ inputs.nixarch.systemManagerModules.packages ];
-  
-  nixarch.packages.enable = true;
-  
-  # Official repos and AUR both work; nixarch handles the fetch.
-  # Package lists are starting points, not fixed.
-  nixarch.packages.core = [
-    "vim"
-    "git"
-    "tmux"
+  imports = [
+    inputs.nixarch.homeManagerModules.shell
+    inputs.nixarch.homeManagerModules.dev
   ];
-  
-  nixarch.packages.development = [
-    "rustup"
-    "python"
-    "just"
-  ];
-  
-  # AUR packages also supported (example; adjust for your AUR helper)
-  nixarch.packages.aur = [
-    "paru-bin"  # or your chosen AUR helper
-  ];
-}
-```
 
-### gcroot-guard
-
-Catches a silent, data-loss-class failure in `system-manager switch` on a
-Determinate-installer box.
-
-Applying a config is two steps, and only the first is loud. `activate` writes
-the units and starts things — the machine is now *running* that generation.
-`register` then adds it to the system-manager profile, which is what makes it a
-garbage-collection **root**. But `register` shells out to `nix-env`, and
-`nix-env` is on the invoking user's PATH, not root's under plain `sudo`. So
-step 2 dies after step 1 has already succeeded.
-
-Nothing looks wrong. The box comes up, everything works — and the store paths
-the running system depends on have no GC root, so the next
-`nix-collect-garbage` is entitled to delete the currently-running system out
-from under itself.
-
-```nix
-{
-  imports = [ inputs.nixarch.systemManagerModules.gcroot-guard ];
-
-  nixarch.gcrootGuard.enable = true;
-}
-```
-
-This adds a boot-and-switch oneshot that fails loudly when the running
-generation is unrooted, and installs `nixarch-register` — the same registration
-with the PATH that `sudo` does not provide, so the fix is one command rather
-than a remembered incantation.
-
-The check works by asking about **itself**: the script is a store path inside
-the generation being checked, so `nix-store --query --roots "$0"` reports that
-generation's profile link if it was registered, and nothing at all if it was
-not. That self-reference is what lets it work without the module knowing its
-own output hash, which would be circular.
-
-It cannot be an assertion: whether registration succeeded is a fact about the
-machine *after* activation, not about the configuration. A correct config fails
-this way exactly as readily as a wrong one.
-
-Set `failLoudly = false` to log without marking the unit failed — though the
-default is `true` deliberately, since the entire character of this bug is that
-it is silent and everything appears fine.
-
-### foreign-service
-
-Declarative configuration over pacman-managed systemd units. Treat distro
-services as data: configure options, enable/disable, set dependencies.
-
-```nix
-{
-  imports = [ inputs.nixarch.systemManagerModules.foreign-service ];
-  
-  nixarch.foreignServices."bluetooth" = {
+  nixarch.home.shell.enable = true;
+  nixarch.home.dev = {
     enable = true;
-    wantedBy = [ "multi-user.target" ];
-    requiredBy = [ ];
-  };
-  
-  nixarch.foreignServices."pipewire" = {
-    enable = true;
-    wantedBy = [ "multi-user.target" ];
+    git.userName = "Your Name";
+    git.userEmail = "you@example.org";
   };
 }
 ```
 
-### ai-workstation profile (removed)
+### NixOS
 
-Dissolved 2026-07-27. It bundled two unrelated things behind one enable flag:
-GPU vendor toolchains, and a persona's dev tooling (`python`/`uv`, editors).
+`gshadow-sync` and `device-gids` are also available under `nixosModules`; both
+solve the same `userborn` and device-group problems there. Import them from
+`inputs.nixarch.nixosModules.<name>`; the option names are unchanged.
 
-Neither is nixarch's job. This project makes an Arch box Nix-manageable; a
-machine *class* — "an ML workstation" — is a composition on top of that, and
-the profile sat directly under a Scope section saying exactly that.
+## Options
 
-Where it went:
+Every option below is declared in this repository. `bool` options created with
+`mkEnableOption` default to `false`.
 
-| Piece | Now lives in |
+### `nixarch.packages`
+
+The package reconciler. `enable` gates the reconcile unit; the list options are
+plain lists, so definitions from several modules concatenate.
+
+| Option | Type | Default | Purpose |
+|---|---|---|---|
+| `nixarch.packages.enable` | bool | `false` | Enable the reconcile service. |
+| `nixarch.packages.pacman` | list of string | `[]` | Official-repo packages installed with `pacman -S --needed`. |
+| `nixarch.packages.aur` | list of string | `[]` | AUR packages installed through `aurHelper` as `aurUser`. |
+| `nixarch.packages.assumeInstalled` | list of string | `[]` | `name=version` virtual dependency overrides passed as `--assume-installed` to both transactions. |
+| `nixarch.packages.syncDbPolicy` | one of `"require-fresh"`, `"upgrade-on-demand"`, `"full-upgrade"`, `"ignore"` | `"require-fresh"` | What the reconciler may do about the age of pacman's sync databases. |
+| `nixarch.packages.syncDbMaxAge` | positive integer (seconds) | `172800` | Maximum newest sync-database age before `require-fresh` refuses to install a missing package. |
+| `nixarch.packages.aurHelper` | string | `"paru"` | AUR helper binary; it must already exist on the host. |
+| `nixarch.packages.aurUser` | null or string | `null` | Non-root user the AUR helper runs as; `null` skips the AUR step with a warning. |
+| `nixarch.packages.pruneUndeclared` | bool | `false` | Remove explicitly installed packages not in `pacman`, `aur` or `keep`. |
+| `nixarch.packages.pruneOrphans` | bool | `false` | Remove dependency-installed orphans (`pacman -Qdtq`) that the keep floor does not cover. |
+| `nixarch.packages.orphanSweepMaxRounds` | positive integer | `5` | Safety cap on the orphan-sweep loop. |
+| `nixarch.packages.distro` | `"arch"` or `"cachyos"` | `"arch"` | Selects the derivative-specific package-manager floor that pruning may never remove. |
+| `nixarch.packages.extraCriticalKeep` | list of string | `[]` | Additional package-manager preconditions unioned into the non-overridable floor. |
+| `nixarch.packages.keep` | list of string | `["base" "base-devel"]` | Groups or names never pruned; setting it replaces the default. |
+| `nixarch.packages.effectiveKeep` | list of string, read-only | computed | The keep set actually applied: `keep` plus the package-manager floor. |
+| `nixarch.packages.reconcileScript` | package, read-only | computed | The generated reconcile script; exposed for the check suite, not a stable interface. |
+
+### `nixarch.packages.audit`
+
+A timer-driven report of installed-but-undeclared packages and commands that
+exist in more than one prefix. It installs, removes and fails nothing.
+
+| Option | Type | Default | Purpose |
+|---|---|---|---|
+| `nixarch.packages.audit.enable` | bool | `false` | Enable the periodic audit service and timer. |
+| `nixarch.packages.audit.script` | package, read-only, internal | computed | The generated audit script, exposed for static checks. |
+
+### `modules/base-packages.nix`
+
+This module has no options of its own. Importing it contributes `reflector`,
+`rebuild-detector`, `arch-install-scripts`, `base` and `base-devel` to
+`nixarch.packages.pacman`; on `nixarch.packages.distro = "cachyos"` it also adds
+the CachyOS keyring, mirrorlists, rate-mirrors tool and hooks, and places `paru`
+in `pacman` rather than `aur`.
+
+### `nixarch.deviceGidsEnable`, `nixarch.deviceGids`, `nixarch.ttyDevpts`
+
+Pins named groups to chosen gids, migrates existing groups with `groupmod`, and
+optionally remounts `/dev/pts` when the `tty` group is pinned.
+
+| Option | Type | Default | Purpose |
+|---|---|---|---|
+| `nixarch.deviceGidsEnable` | bool | `false` | Enable the gid declaration, migration unit and optional devpts unit. |
+| `nixarch.deviceGids` | attribute set of integer | `{}` | Group name to gid map; an empty map is a no-op. Per-key defaults are taken from `config.nixiam.posix.deviceGroups` when nixiam is composed in the same evaluation. |
+| `nixarch.ttyDevpts.mode` | string | `"620"` | Mode applied when `/dev/pts` is remounted. |
+| `nixarch.ttyDevpts.ptmxmode` | string | `"666"` | `ptmxmode` applied when `/dev/pts` is remounted. |
+
+### `nixarch.gshadowSync`
+
+| Option | Type | Default | Purpose |
+|---|---|---|---|
+| `nixarch.gshadowSync.enable` | bool | `false` | Install the `gshadow-sync` oneshot that runs `grpconv` when `/etc/gshadow` disagrees with `/etc/group`. |
+
+### `nixarch.foreignServices`
+
+Declarative configuration for services whose binary and systemd unit belong to
+pacman. Each attribute name produces one `environment.etc` entry per file and
+one bridge oneshot that re-applies the configuration when its content changes.
+
+| Option | Type | Default | Purpose |
+|---|---|---|---|
+| `nixarch.foreignServices` | attribute set of submodule | `{}` | Per-service configuration; an empty set is a no-op. |
+
+Submodule options:
+
+| Option | Type | Default | Purpose |
+|---|---|---|---|
+| `nixarch.foreignServices.<name>.configFiles` | attribute set of (path or string) | `{}` | Destination under `/etc` to content; a string becomes `text`, a path becomes `source`, always with `replaceExisting = true`. |
+| `nixarch.foreignServices.<name>.restartUnits` | list of string | `[]` | Pacman-owned units restarted when any `configFiles` entry changes. |
+| `nixarch.foreignServices.<name>.reapply` | null or string | `null` | Shell command run after the restarts when any `configFiles` entry changes. |
+
+### `nixarch.gcrootGuard`
+
+| Option | Type | Default | Purpose |
+|---|---|---|---|
+| `nixarch.gcrootGuard.enable` | bool | `false` | Install the generation-root check unit and the `nixarch-register` wrapper. |
+| `nixarch.gcrootGuard.failLoudly` | bool | `true` | Mark the unit failed when the running generation is not a GC root; `false` only logs. |
+
+### `nixarch.desktopBackend`
+
+| Option | Type | Default | Purpose |
+|---|---|---|---|
+| `nixarch.desktopBackend.enable` | bool | `false` | Resolve `nixdesktop.want` into `nixarch.packages.pacman` and `nixarch.packages.aur`. |
+| `nixarch.desktopBackend.extraPacman` | list of string | `[]` | Host-specific package names appended to the resolved desktop set; AUR-only names are routed to the AUR list. |
+
+### `nixarch.audioBackend`
+
+| Option | Type | Default | Purpose |
+|---|---|---|---|
+| `nixarch.audioBackend.enable` | bool | `false` | Resolve `nixaudio.want` into pacman/AUR package names and, when NixAudio's fabric is enabled, set the ABI-matched Nix `pw-jack` transport command. |
+
+### `nixarch.shelly`
+
+| Option | Type | Default | Purpose |
+|---|---|---|---|
+| `nixarch.shelly.enable` | bool | `false` | Add the `shelly` graphical package manager to `nixarch.packages.pacman`. |
+
+### `nixarch.cachyosTools`
+
+Four independent, distro-gated CachyOS applications. Each adds its package to
+`nixarch.packages.pacman` only when `nixarch.packages.distro = "cachyos"`; an
+enabled option on another distro raises an assertion.
+
+| Option | Type | Default | Purpose |
+|---|---|---|---|
+| `nixarch.cachyosTools.cachyUpdate.enable` | bool | `false` | Add `cachy-update`. |
+| `nixarch.cachyosTools.cachyosHello.enable` | bool | `false` | Add `cachyos-hello`. |
+| `nixarch.cachyosTools.cachyosKernelManager.enable` | bool | `false` | Add `cachyos-kernel-manager`. |
+| `nixarch.cachyosTools.cachyosPackageinstaller.enable` | bool | `false` | Add `cachyos-packageinstaller`. |
+
+### `nixarch.cachyosSettings`
+
+| Option | Type | Default | Purpose |
+|---|---|---|---|
+| `nixarch.cachyosSettings.enable` | bool | `false` | Add `cachyos-settings`, CachyOS's system tuning profile; asserted to require `distro = "cachyos"`. |
+
+### `nixarch.logrotate`
+
+| Option | Type | Default | Purpose |
+|---|---|---|---|
+| `nixarch.logrotate.enable` | bool | `false` | Add `logrotate` to `nixarch.packages.pacman` and install a oneshot that enables `logrotate.timer` after the package reconciler. |
+| `nixarch.logrotate.dropins` | attribute set of (path or string) | `{}` | Drop-in name to content, installed at `/etc/logrotate.d/<name>`; a string becomes `text`, a path becomes `source`, always with `replaceExisting = true`. |
+| `nixarch.logrotate.enableTimerScript` | package, read-only | computed | The generated timer-enable script, exposed for static checks. |
+
+### `nixarch.home.shell`
+
+| Option | Type | Default | Purpose |
+|---|---|---|---|
+| `nixarch.home.shell.enable` | bool | `false` | Enable fish, starship, zoxide and fzf through Home Manager. |
+
+### `nixarch.home.dev`
+
+| Option | Type | Default | Purpose |
+|---|---|---|---|
+| `nixarch.home.dev.enable` | bool | `false` | Enable the git configuration and direnv/nix-direnv. |
+| `nixarch.home.dev.git.userName` | null or string | `null` | Git user name written when set. |
+| `nixarch.home.dev.git.userEmail` | null or string | `null` | Git user email written when set. |
+
+### `nixarch.home.desktop`
+
+| Option | Type | Default | Purpose |
+|---|---|---|---|
+| `nixarch.home.desktop.enable` | bool | `false` | Set nixdesktop's session polkit-agent and keyring options from Arch role names. |
+| `nixarch.home.desktop.polkitAgent` | null or one of `"soteria"`, `"polkit-kde-agent"`, `"lxqt-policykit"` | `null` | Polkit agent role; must match the system layer. |
+| `nixarch.home.desktop.keyring` | null or one of `"gnome-keyring"`, `"kwallet"`, `"oo7"` | `null` | Secret-service provider role; `oo7` selects the provider without rendering a second daemon unit. |
+
+### `nixarch.home.audio`
+
+| Option | Type | Default | Purpose |
+|---|---|---|---|
+| `nixarch.home.audio.enable` | bool | `false` | Set NixAudio's daemon and guard tool paths to `/usr/bin` and, when the fabric is enabled, supply the transport command. |
+
+## Integration with sibling repositories
+
+- **nixhost** is the only family repository this flake takes as an input. Its
+  `lib.probeFact` is used by `device-gids` to read
+  `config.nixiam.posix.deviceGroups` without confusing "nixiam is absent" with
+  "nixiam is present but the value is broken".
+- **nixdesktop** is not a flake input. When nixdesktop's profile is imported
+  into the same evaluation, `desktop-backend` reads the `nixdesktop.want`
+  attribute and resolves it; `homeManagerModules.desktop` writes nixdesktop's
+  `session.polkitAgent` and `session.keyring` options.
+- **nixaudio** is not a flake input. When its system-manager module is imported
+  into the same evaluation, `audio-backend` reads `nixaudio.want` and sets
+  `nixaudio.fabric.transport.command`; `homeManagerModules.audio` sets
+  `nixaudio.daemon.toolPath` and `nixaudio.guard.toolPath`.
+- **nixiam** is not a flake input. `device-gids` reads its
+  `nixiam.posix.deviceGroups` option defensively and uses it as the per-key
+  default for `nixarch.deviceGids`.
+- Domain modules in the wider family publish package names into
+  `nixarch.packages.pacman` and `nixarch.packages.aur` from their own
+  evaluations; those options are plain lists and concatenate across modules.
+- No sibling repository currently lists nixarch as a flake input.
+
+The desktop and audio backends couple by option value, not by dependency edge:
+each reads an option the sibling's module declares, so no flake relationship is
+needed in either direction.
+
+## Checks and tests
+
+The checks are evaluation-time only. Each check builds a `lib.evalModules` tree
+around the module under test with a stubbed system-manager or Home Manager
+surface, then inspects the rendered configuration: units, package lists, gid
+maps, `/etc` entries and generated script text. Nothing is built, booted or run
+against a live machine.
+
+`checks/default.nix` defines these sections:
+
+| Section | What it verifies |
 |---|---|
-| GPU vendor toolchains (CUDA / ROCm) | [nixgpu][nixgpu]'s `toolchain` module, which exports a `systemManagerModules` class so this hub can install it |
-| `python`/`uv`, editors | [nixdev][nixdev] — language toolchains and the operator's toolbox |
+| `packages` | Declared `pacman`/`aur` lists round-trip and concatenate; pruning defaults off and the two prune toggles are independent; `effectiveKeep` always contains the package-manager floor; the reconcile unit exists only when enabled and carries the host PATH; the generated script uses an `if`-guarded AUR batch with per-package fallback and non-zero exit on failure; every `syncDbPolicy` variant renders the expected gate and never a bare `pacman -Sy`. |
+| `packages-audit` | The audit service and timer exist only when enabled; the timer is not wanted by the activation target; the service has a finite timeout; group membership is read with one batched `pacman -Sgg` query. |
+| `base-packages` | The uniform package names are always present; `paru` is AUR on `arch` and pacman on `cachyos`, never both; CachyOS repository names appear only on the `cachyos` floor; the lists concatenate with a consumer's own. |
+| `device-gids` | A gid map renders into `users.groups`; the `tty` entry arms the devpts unit; an empty map or a disabled module is inert; nixiam's device groups become per-key defaults and a partial override keeps the untouched siblings. |
+| `gshadow-sync` | The unit exists, is ordered after `userborn`/`gid-migrate` and before `shadow.service`, is wanted by both `multi-user.target` and `shadow.service`, and is not `RemainAfterExit`. |
+| `desktop-backend` | nixdesktop roles resolve to the expected Arch packages; KDE packages are absent by default and appear on explicit opt-in; capability roles and AUR partitioning behave as declared; the system and user layers agree on the Soteria command. Runs only in the standalone suite. |
+| `home-desktop` | The polkit agent renders a unit; `gnome-keyring` renders a keyring unit; `oo7` renders none while remaining the selected provider and raising no assertions. Runs only in the standalone suite. |
+| `audio-backend`, `home-audio` | `nixaudio.want` resolves to the expected Arch package floor; SOF firmware is hardware-gated; the ABI-matched Nix `pw-jack` transport command is set on both planes; the Home Manager backend owns the `/usr/bin` tool paths. Runs only in the standalone suite. |
+| `gcroot-guard` | The unit PATH reaches `nix-store`; `failLoudly` flips the `ExecStart` `-` prefix; disabled ships neither unit nor wrapper; enabled ships the `nixarch-register` wrapper. |
+| `shelly` | Off by default; enabling adds exactly `shelly` to `pacman`, nothing to `aur`, and concatenates with a consumer's list. |
+| `cachyos-tools` | All four options default off and are independent; each is gated on `distro = "cachyos"` with an assertion on other distros; nothing lands in `aur`; the lists concatenate. |
+| `cachyos-settings` | Off by default; enabling on CachyOS adds exactly `cachyos-settings`; other distros emit nothing and fail an assertion. |
+| `logrotate` | Off by default; enabling adds exactly `logrotate` and a timer-enable oneshot ordered after the reconciler without a hard `require`; no `/etc` symlink for the timer is rendered; drop-ins render under `logrotate.d/<name>` with `replaceExisting`. |
+| `etc-source` | No module renders an `environment.etc` entry whose `source` is a string outside the Nix store, with a positive control proving the sweep is not vacuous. |
 
-The GPU package names — the profile's own header called them *"the one
-genuinely hard-to-get-right bit and the main reason this profile exists"* —
-carried over unchanged and are now asserted by a test in nixgpu.
+### Running
 
-### desktop-backend
+`nix flake check` evaluates `checks.<system>.eval-checks` for `x86_64-linux` and
+`aarch64-linux`. The flake passes `nixdesktop` and `nixaudio` as `null`, so the
+desktop and audio sections are skipped there and the result records what was
+skipped.
 
-The Arch half of [nixdesktop][nixdesktop]. nixdesktop declares *what* a Wayland
-session needs as roles — a file manager, a polkit agent, a bar — and names no
-package and no binary path, so it stays distro-agnostic. This module answers
-*with what*, for Arch: it reads the `nixdesktop.want` attrset that nixdesktop's
-profile publishes, resolves each role through
-[`lib/desktop-roles.nix`](lib/desktop-roles.nix), and feeds the result into
-`nixarch.packages.pacman`. It adds no mechanism of its own.
+The full suite is run standalone, resolving sibling checkouts for the skipped
+sections:
 
-```nix
-{
-  imports = [
-    inputs.nixdesktop.systemManagerModules.desktop  # declares the roles
-    inputs.nixarch.systemManagerModules.desktop-backend  # resolves them for Arch
-    inputs.nixarch.systemManagerModules.packages         # installs them
-  ];
-
-  nixarch.packages.enable = true;
-  nixarch.desktopBackend.enable = true;
-
-  nixdesktop.desktop = {
-    enable = true;
-    compositor = "niri";  # no default: nixdesktop prefers no compositor, so name one
-  };
-}
+```console
+$ nix-instantiate --eval --strict -A eval-checks.passedCount checks
 ```
 
-That resolves the shared desktop roles — bar, notifier, launcher, terminal,
-file manager, polkit agent, keyring, generic portals, idle/lock, clipboard and
-screenshot tooling. It deliberately does not install niri: import and enable
-`nixciri.systemManagerModules.ciri` (or the corresponding nixscroll module) to
-materialize the selected compositor, its descriptor, and its companions.
+Override the sibling locations with `--arg nixdesktop <path>` or
+`--arg nixaudio <path>`; `probeFact` defaults to a sibling `nixhost` checkout.
 
-Role resolution falls through to the role name itself when a role is not in the
-tables, which is why `fileManager`, `launcher` and `terminal` can be free-form:
-on Arch the role name is usually already the package name, so an unlisted choice
-still works without waiting on this table to grow.
-
-nixdesktop's three opt-in capability roles — `fileManagerExtras`, `gvfsBackends`
-and `theming`, all `false` by default — are where the two backends diverge most,
-and they are the clearest demonstration of why a per-platform catalogue beats a
-shared name list:
-
-- **`gvfsBackends` has no nixpkgs equivalent at all.** Arch splits SMB, NFS, MTP
-  and gphoto2 into four separate packages, each with its own `gvfsd-*` daemon and
-  `.mount` file, none of them pulled in by `gvfs` itself; without them `smb://`
-  and friends simply fail to resolve while the local disk browses fine. nixpkgs
-  builds one gvfs with all four compiled in, so the same role is a documented
-  no-op there. Four names here, zero there.
-- **`theming` is spelled differently.** `adw-gtk-theme` here is `adw-gtk3` in
-  nixpkgs (no `adw-gtk-theme` attribute exists); `qt6ct` here is
-  `qt6Packages.qt6ct` there. Only `nwg-look` is the same word on both.
-- **`fileManagerExtras` needs a package here that must *not* be added there, and
-  picks a different archiver.** Arch's `tumbler` ships the ffmpeg thumbnailer
-  plugin, but that `.so` has a `DT_NEEDED` on a library only the separate
-  `ffmpegthumbnailer` package provides — so without it video files silently never
-  get a thumbnail; nixpkgs takes it as a buildInput of tumbler, where a second
-  package would install nothing but noise. And `thunar-archive-plugin` dispatches
-  only to archivers with a `.tap` wrapper under the LIBEXECDIR compiled into it,
-  which here is a shared directory that `xarchiver`'s own tap lands in, and on
-  NixOS is the plugin's own store path — reachable only by the taps it bundles.
-
-Getting one of those names wrong is not a local failure: `pacman -S` aborts the
-entire transaction on a single unknown target, which is also why
-[`lib/desktop-roles.nix`](lib/desktop-roles.nix) partitions AUR names out before
-publishing anything.
-
-The user-layer companion, `homeManagerModules.desktop`, turns the same role
-names into the commands that spawn them, so absolute paths like
-`/usr/lib/soteria-polkit/soteria` stay out of personal
-config:
-
-```nix
-{
-  imports = [
-    inputs.nixdesktop.homeManagerModules.session
-    inputs.nixarch.homeManagerModules.desktop
-  ];
-
-  nixdesktop.session.enable = true;
-  nixarch.home.desktop = {
-    enable = true;
-    polkitAgent = "soteria";         # must match the system layer
-    keyring = "gnome-keyring";
-  };
-}
-```
-
-Both halves read the same tables from the same file, so the package that gets
-installed and the binary that gets spawned cannot drift apart. The role is
-stated twice because system-manager and home-manager are separate evaluations
-with no shared config tree — an honest cost, and a much smaller one than
-duplicating a path.
-
-One role is not a spawn command on Arch at all: `keyring = "oo7"` installs the
-`extra/oo7` package, which ships its own user unit bound to `default.target` — a
-target the user manager reaches at startup, strictly before a compositor pulls in
-`graphical-session.target`. The vendor daemon therefore owns
-`org.freedesktop.secrets` before anything nixdesktop rendered could start, so a
-second unit loses the name race every time and sits permanently failed. The user
-layer routes that role through nixdesktop's own
-`session.keyring.oo7.renderDaemon = false` instead, which keeps oo7 the selected
-provider — its credential-based unlock stays configurable — while rendering no
-daemon of its own. Note also that Arch's `oo7` declares a hard `Conflicts With:
-gnome-keyring`, so swapping providers means removing the outgoing one first.
-
-### audio-backend
-
-[NixAudio][nixaudio] publishes the read-only semantic `nixaudio.want` contract and contains no
-Arch package name. This backend maps its graph, session policy, client protocols, diagnostics and
-firmware roles through [`lib/audio-roles.nix`](lib/audio-roles.nix), then feeds the result into the
-existing package reconciler. Its Home Manager companion supplies the distro client PATH.
-
-```nix
-# system-manager
-imports = [
-  inputs.nixaudio.systemManagerModules.nixaudio
-  inputs.nixarch.systemManagerModules.audio-backend
-  inputs.nixarch.systemManagerModules.packages
-];
-nixarch.audioBackend.enable = true;
-
-# Home Manager (a separate evaluation)
-imports = [
-  inputs.nixaudio.homeManagerModules.nixaudio
-  inputs.nixarch.homeManagerModules.audio
-];
-nixarch.home.audio.enable = true;
-```
-
-The backend deliberately uses nixpkgs' `pw-jack` for NixAudio's Nix-built JackTrip transport. Its
-RUNPATH names Nix's libjack, so the shim must be ABI-matched to the binary it redirects; the distro
-shim is correct for distro binaries but cannot perform that redirect. This adds no PipeWire daemon
-and continues to speak to the one already running on the host.
-
-### shelly
-
-Shelly, a graphical package manager — a GTK4 front-end for pacman and the AUR (search,
-install, remove, browse dependencies), sitting alongside the `pacman`/paru CLIs. Official
-CachyOS repo, not AUR.
-
-Unlike every other package that ends up in `nixarch.packages.pacman`/`.aur`, which arrives
-from a domain repo (nixgpu, nixdev, ...) publishing into that sink from outside, Shelly is a
-package nixarch itself owns — a tool for managing the Arch package set, which is nixarch's own
-subject matter. It is declared the same way `desktop-backend` is: a small module inside this
-repo that publishes into the sink from the inside.
-
-```nix
-{
-  imports = [
-    inputs.nixarch.systemManagerModules.packages
-    inputs.nixarch.systemManagerModules.shelly
-  ];
-
-  nixarch.packages.enable = true;
-  nixarch.shelly.enable = true;
-}
-```
-
-**Caution:** this is a second, imperative package manager on a host whose installed set
-`nixarch.packages` otherwise reconciles declaratively. Anything installed through Shelly's GUI
-is invisible to that declaration and will read as undeclared drift the moment
-`pruneUndeclared`/`pruneOrphans` is turned on — deliberate, not an oversight; the declared
-lists remain the source of truth for what a box is supposed to have.
-
-### cachyos-tools
-
-CachyOS ships operator tooling of its own that has nothing to do with any domain: an update
-notifier and applier (`cachy-update`, which also brings a tray applet and a systemd *user*
-timer), a welcome/onboarding app (`cachyos-hello`), a kernel GUI (`cachyos-kernel-manager`)
-and a curated graphical package installer (`cachyos-packageinstaller`, binary `cachyos-pi`).
-Four independent `enable` options, all off by default:
-
-```nix
-{
-  imports = [
-    inputs.nixarch.systemManagerModules.packages
-    inputs.nixarch.systemManagerModules.cachyos-tools
-  ];
-
-  nixarch.packages.enable = true;
-  nixarch.packages.distro = "cachyos";
-  nixarch.cachyosTools.cachyUpdate.enable = true;
-}
-```
-
-**Distro-gated, and that is a correctness requirement rather than a nicety.** None of these
-four names exists in upstream Arch or in the AUR — they live only in CachyOS's own
-repositories. `pacman -S` aborts the *entire* transaction on a single unknown target, so one
-of these names on a plain Arch host would fail every other declared package alongside it.
-Each definition is therefore gated on `nixarch.packages.distro == "cachyos"`, and an
-enabled-but-wrong-distro host gets an assertion rather than a silent no-op.
-
-**Caution:** `cachy-update` and `cachyos-packageinstaller` are both, like Shelly above, an
-imperative path to pacman on a box whose package set is otherwise reconciled from Nix. That
-is workable — a GUI installer is a fine way to *evaluate* a package before committing to a
-declaration — but only while the declaration actually follows.
-
-### Full example
-
-See [`examples/system-manager.nix`](examples/system-manager.nix) for a minimal,
-annotated configuration showing modules in action.
-
-### NixOS portability
-
-`gshadow-sync` is also exported under `nixarch.nixosModules.gshadow-sync`.
-NixOS realises users with the same userborn and has the same `/etc/gshadow`
-blind spot, so the module carries over as-is — only the import path differs,
-not the logic or configuration.
-
-## Roadmap
-
-Planned, not yet built:
-
-- **Integration test suite** — behavior-driven tests for each module in
-  isolation and in combination, run against fresh Arch/CachyOS installs.
-- **End-to-end example machine config** — a worked, runnable configuration
-  that imports every module this flake exports (`systemManagerModules` and
-  `homeManagerModules`) and can bootstrap a complete workstation from fresh
-  Arch in a single apply.
-- Additional `system-manager` modules extracted from real use as they mature.
-
-Once these land, nixarch will be usable as a true drop-in base layer for new
-Arch/CachyOS machines.
+CI runs through the pinned `ccid` runner: `.forgejo/workflows/ci.yml` hands its
+`verify` job to `ccid job-run`, and `.ci/ccid.toml` selects the `native` and
+`list` Nix checks and configures `bash .ci/run-cached.sh` as the job command.
 
 ## Repository layout
 
 | Path | Purpose |
 |---|---|
-| `flake.nix` | Flake entry point; exports system-manager, Home Manager, and NixOS module classes. |
-| `lib/` | Pure platform data: desktop/audio role resolution and host command paths. |
-| `experiments/` | Throwaway trials — see [`experiments/README.md`](experiments/README.md). |
-| `studies/` | Written-up findings — see [`studies/README.md`](studies/README.md). |
-| `site/` | The project page (`nixarch.corbet.ch`), vendored from the shared `design-corbet-ch` project-pages base. |
+| `flake.nix` | Flake entry point; exports module classes, checks and formatter. |
+| `modules/` | `system-manager` and NixOS modules. |
+| `home/` | Home Manager modules. |
+| `lib/` | Pure resolution tables for desktop and audio roles, and the host PATH helper. |
+| `checks/` | Evaluation-time regression suite. |
+| `examples/` | Minimal annotated system-manager and Home Manager configurations. |
+| `experiments/` | Throwaway evaluation checks; see [`experiments/README.md`](experiments/README.md). |
+| `studies/` | Written-up findings; see [`studies/README.md`](studies/README.md). |
+| `site/` | Static project page served from `wrangler.toml`. |
+| `.ci/`, `.forgejo/` | CI selection and workflow. |
 
 ## Related projects
 
-nixarch is one of several small, independently-usable open-source projects
-sharing a common design system: a NixOS distro build (**nixnas**), a generic
-RAM/memory-tuning NixOS module (**nixram**), tiny sub-1GB NixOS VPS profiles
-(**nixvps**), cross-machine native Wayland app forwarding
-([nixremote](https://github.com/corbet-nix/nixremote-corbet-ch)), and the
-safe-adoption pattern for declarative shell config, across fish, bash and zsh
-([nixsh](https://github.com/corbet-nix/nixsh-corbet-ch)). nixarch's own
-niche is the non-NixOS, Arch-family side of the same "declarative machines"
-idea: access to rolling Arch breadth, tidied by Nix's reproducible layers.
-
-Closest sibling: **[nixdesktop][nixdesktop]** — a declarative, CPU-rendered
-Wayland desktop (niri, bar, notifier, locker), which grew inside nixarch before
-moving out. The two are designed to pair: nixdesktop declares desktop roles and
-generates config, `desktop-backend` here resolves those roles into Arch
-packages. Either works without the other.
+nixarch is one of a family of small `nix*` repositories that each own one
+concern of a NixOS/Arch fleet. The closest siblings used by the modules here
+are [nixdesktop][nixdesktop] (desktop roles), [nixaudio][nixaudio] (audio
+roles), [nixhost][nixhost] (`probeFact`) and nixiam (the cross-host POSIX group
+registry). nixarch occupies the non-NixOS, Arch-family side of the same
+declarative-machines idea.
 
 [nixdesktop]: https://github.com/corbet-nix/nixdesktop-corbet-ch
 [nixaudio]: https://github.com/corbet-nix/nixaudio-corbet-ch
-[nixgpu]: https://github.com/corbet-nix/nixgpu-corbet-ch
-[nixdev]: https://github.com/corbet-nix/nixdev-corbet-ch
+[nixhost]: https://github.com/corbet-nix/nixhost-corbet-ch
 
 ## Licence
 
