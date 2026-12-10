@@ -129,6 +129,26 @@
         audio = ./home/audio.nix;
       };
 
+      # The pacutils repair build (pkgs/pacutils): `build.sh` with `buildctl` on its PATH and the
+      # recipe directory as its context. The recipe targets x86_64 Arch, so no other system exports it.
+      packages = nixpkgs.lib.genAttrs [ "x86_64-linux" ] (
+        system:
+        let
+          pkgs = nixpkgs.legacyPackages.${system};
+        in
+        {
+          pacutils-build = pkgs.writeShellApplication {
+            name = "pacutils-build";
+            runtimeInputs = [
+              pkgs.buildkit
+              pkgs.coreutils
+            ];
+            runtimeEnv.PACUTILS_RECIPE_DIR = "${./pkgs/pacutils}";
+            text = builtins.readFile ./pkgs/pacutils/build.sh;
+          };
+        }
+      );
+
       # The eval-time regression net in ./checks. It was written, committed and NOT reachable
       # from any flake output, so `nix flake check` walked the module classes and the formatter
       # and reported success without evaluating a single one of its assertions. A suite nothing
@@ -151,6 +171,9 @@
           # Unlike nixdesktop above, nixhost genuinely IS a flake input (see the input comment) --
           # so `nix flake check` gets the real, locked `nixhost.lib.probeFact` here, not a stub.
           probeFact = nixhost.lib.probeFact;
+        }
+        // nixpkgs.lib.optionalAttrs (system == "x86_64-linux") {
+          pacutils-recipe = import ./checks/pacutils-recipe.nix { pkgs = nixpkgs.legacyPackages.${system}; };
         }
       );
 

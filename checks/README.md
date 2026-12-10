@@ -15,6 +15,11 @@ that a system-manager generation actually gets rooted. Those are facts about a *
 about a configuration, and no amount of evaluation can answer them — see the header comments on
 `modules/gcroot-guard.nix` for what was instead verified directly against a live CachyOS machine.
 
+**One exception:** `pacutils-recipe` (`checks/pacutils-recipe.nix`, `checks.x86_64-linux.pacutils-recipe`) is a
+build, not an evaluation. It belongs to the pacutils repair recipe in `pkgs/pacutils`, which is only exercised by a
+container build that needs a BuildKit daemon; the check proves what needs none: every file the `PKGBUILD` names with a
+checksum is that file, and the recipe's build script is shellcheck-clean.
+
 ## The stub pattern
 
 None of nixarch's modules are NixOS modules with a real option tree to evaluate against — they're

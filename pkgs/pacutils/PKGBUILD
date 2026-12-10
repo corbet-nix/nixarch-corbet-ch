@@ -1,0 +1,62 @@
+# Maintainer: Johannes Löthberg <johannes@kyriasis.com>
+
+pkgname=pacutils
+pkgver=0.15.0
+pkgrel=3.1
+pkgdesc='Helper tools for libalpm'
+url='https://github.com/andrewgregory/pacutils'
+arch=('x86_64')
+license=('MIT')
+
+depends=(
+  'glibc'
+  'libarchive'
+  'pacman'
+)
+makedepends=('git' 'perl')
+
+source=("git+https://github.com/andrewgregory/pacutils.git?signed#tag=v${pkgver}"
+        Add-PrettyProgressBar-config-option.patch
+        0001-Add-support-for-pacman-7.1.0.patch
+        test-sandbox.sh)
+sha256sums=('789b1ce9dfa6e6d6e0495651019cba121defa75eec598a63745c910de3371ac5'
+            '8b1bc6f26b53f584d94cf323e654942a38a87dc99fc97a715df0e7eb1d92ace4'
+            'a58ea6a7cb141a11419300d583a8f4238877527cea00ff7373b92f552e2ff851'
+            'fff029a8dc2c56afe1d3f2d196638e5558af1886d71a63bc1a06fbbc29eac6b1')
+validpgpkeys=('0016846EDD8432261C62CB63DF3891463C352040')
+
+prepare() {
+  cd pacutils
+
+  local src
+  for src in "${source[@]}"; do
+    src="${src%%::*}"
+    src="${src##*/}"
+    [[ $src = *.patch ]] || continue
+    msg2 "Applying patch $src..."
+    patch -Np1 < "../$src"
+  done
+}
+
+build() {
+  cd pacutils
+
+  export PATH="$PATH:/usr/bin/core_perl/"
+  make CFLAGS="$CFLAGS $LDFLAGS" SYSCONFDIR=/etc LOCALSTATEDIR=/var
+}
+
+check() {
+  cd pacutils
+  export PATH="$PATH:/usr/bin/core_perl/"
+  make check
+  LD_LIBRARY_PATH="$PWD/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" bash "$srcdir/test-sandbox.sh" ./src/pacconf
+}
+
+package() {
+  cd pacutils
+  export PATH="$PATH:/usr/bin/core_perl/"
+  make DESTDIR="$pkgdir" PREFIX=/usr install
+  install -Dm644 COPYING "$pkgdir"/usr/share/licenses/"$pkgname"/COPYING
+}
+
+# vim: set ft=PKGBUILD et sw=2:

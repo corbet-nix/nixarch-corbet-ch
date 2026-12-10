@@ -17,7 +17,9 @@ currently empty; modules are exported individually as described below.
 | `systemManagerModules` | `gshadow-sync`, `device-gids`, `packages`, `packages-audit`, `base-packages`, `foreign-service`, `logrotate`, `gcroot-guard`, `desktop-backend`, `audio-backend`, `shelly`, `cachyos-tools`, `cachyos-settings` | Modules for a `system-manager` configuration. |
 | `nixosModules` | `gshadow-sync`, `device-gids`, `default` (`gshadow-sync`) | The same modules for NixOS, where the underlying mechanisms are identical. |
 | `homeManagerModules` | `shell`, `dev`, `desktop`, `audio` | Modules for a Home Manager configuration. |
+| `packages.x86_64-linux.pacutils-build` | `pkgs/pacutils/` | The build of the pacutils repair package for CachyOS Pacman 7.1 in an isolated Arch container through a BuildKit daemon you provide; see [`pkgs/pacutils/README.md`](pkgs/pacutils/README.md). |
 | `checks.<system>.eval-checks` | one derivation per system | Evaluation-time regression checks; see [Checks and tests](#checks-and-tests). |
+| `checks.x86_64-linux.pacutils-recipe` | one derivation | The pacutils recipe's checksums match its files and its build script is shellcheck-clean. |
 | `formatter.<system>` | `nixfmt-rfc-style` | Formatter for `x86_64-linux` and `aarch64-linux`. |
 
 `device-gids` is exported as a module function with `probeFact` from the
@@ -349,6 +351,7 @@ CI runs through the pinned `ccid` runner: `.forgejo/workflows/ci.yml` hands its
 | `home/` | Home Manager modules. |
 | `lib/` | Pure resolution tables for desktop and audio roles, and the host PATH helper. |
 | `checks/` | Evaluation-time regression suite. |
+| `pkgs/pacutils/` | The pacutils repair package for CachyOS Pacman 7.1: PKGBUILD, patches, builder Dockerfile, sandbox test and `build.sh`. |
 | `examples/` | Minimal annotated system-manager and Home Manager configurations. |
 | `experiments/` | Throwaway evaluation checks; see [`experiments/README.md`](experiments/README.md). |
 | `studies/` | Written-up findings; see [`studies/README.md`](studies/README.md). |
