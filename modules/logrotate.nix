@@ -16,9 +16,9 @@
 # timer would be silently taking a side on state nothing here declares. logrotate.timer rewrites
 # nothing anyone else owns: it only reads /etc/logrotate.conf (pacman's own, untouched by this
 # module) plus whatever this module or another package drops into /etc/logrotate.d/, and running
-# it is simply the intended behaviour of having the package installed at all. Verified live on
-# the Elitebook: the package was already installed by hand (`Install Reason: Explicitly
-# installed`), but `logrotate.timer` was DISABLED — meaning logs on this box were never actually
+# it is simply the intended behaviour of having the package installed at all. Seen in practice:
+# the package was already installed by hand (`Install Reason: Explicitly installed`), but
+# `logrotate.timer` was DISABLED — meaning logs on such a box were never actually
 # being rotated. That is a bug this module fixes, not a design choice to leave alone.
 #
 # CONFIG SURFACE: DROP-INS ONLY, NOT /etc/logrotate.conf. Arch's own logrotate.conf already ends
@@ -34,7 +34,7 @@
 # `replaceExisting = true` unconditionally on every entry it generates anyway, on the same "never
 # make the caller remember it" reasoning foreign-service.nix gives for doing so: nixarch hosts
 # already have OTHER packages' drop-ins living in /etc/logrotate.d/ (bootlog, cups, libvirtd,
-# samba, snapper — confirmed live on the Elitebook), so a chosen drop-in name could collide with
+# samba, snapper), so a chosen drop-in name could collide with
 # one of those on some future host.
 #
 # HOW THE TIMER GETS ENABLED, AND WHY NOT THROUGH `environment.etc`. `systemctl enable

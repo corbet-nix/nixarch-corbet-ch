@@ -24,7 +24,7 @@
 # times: every one of these names exists ONLY in CachyOS's own repositories. Four separate files
 # would either repeat that paragraph four times or, more likely, carry it in three of them.
 #
-# THE HAZARD, VERIFIED. Checked 2026-08-08, the three-source method modules/base-packages.nix's own
+# THE HAZARD, VERIFIED. Checked by the three-source method modules/base-packages.nix's own
 # header documents: `pacman -Si` on a live CachyOS box reports `Repository : cachyos` for all four —
 # CachyOS's own repository, not one of its `*-v3` rebuilds of an Arch one; archlinux.org's package
 # search returns ZERO results for each; the AUR RPC returns zero for each. So unlike an AUR-only

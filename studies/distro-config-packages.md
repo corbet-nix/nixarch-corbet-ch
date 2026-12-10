@@ -4,7 +4,7 @@ An Arch derivative ships some packages whose payload is not software but **syste
 sysctls, systemd drop-ins, udev rules, modprobe options. They are invisible to a package list and
 they silently supply defaults that a declarative module will otherwise appear to "inherit for free".
 
-Worked example: CachyOS's `cachyos-settings`, measured on a live install 2026-07-27.
+Worked example: CachyOS's `cachyos-settings`, measured on a live install.
 
 ## What it actually contains
 

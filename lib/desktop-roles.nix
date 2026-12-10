@@ -158,7 +158,7 @@ rec {
   # it running enables the vendor unit through its own mechanism (nixarch's own
   # modules/foreign-service.nix is the declarative surface for exactly that class of unit).
   #
-  # Verified 2026-08-08, the three-source method modules/base-packages.nix documents: `pacman -Si
+  # Verified by the three-source method modules/base-packages.nix documents: `pacman -Si
   # keyd` resolves in an official repository (`extra` upstream, served as a `cachyos-extra-v3`
   # rebuild on a v3 host — a rebuild of the Arch repo, not a derivative-only package),
   # archlinux.org's package search returns one result in `extra`, and the AUR RPC returns zero. So
@@ -232,7 +232,7 @@ rec {
     # and a desktop carrying only the fork loses the tray for everything still asking for the
     # original name.
     #
-    # BOTH ARE OFFICIAL-REPO, verified 2026-08-08 the three-source way modules/base-packages.nix
+    # BOTH ARE OFFICIAL-REPO, verified the three-source way modules/base-packages.nix
     # documents: `pacman -Si` resolves each in an official repository (`extra` upstream; the fork
     # is served as a `cachyos-extra-v3` rebuild on a v3 host, which is a rebuild of the Arch repo
     # rather than a derivative-only package), archlinux.org returns one result in `extra` for each,
@@ -397,7 +397,7 @@ rec {
     # would NOT have been symmetric (it injects at uinput and needs a privileged daemon); nixdesktop's
     # NixOS table names the same package for the same reason.
     #
-    # OFFICIAL-REPO, verified 2026-08-08 the three-source way modules/base-packages.nix documents:
+    # OFFICIAL-REPO, verified the three-source way modules/base-packages.nix documents:
     # `pacman -Si wtype` resolves on both live CachyOS hosts (`cachyos-extra-v3`, a rebuild of the
     # Arch repo rather than a derivative-only package), archlinux.org returns one result in `extra`,
     # and the AUR RPC returns zero. So it belongs in neither `aurOnly` nor `archRepoOn` below.
@@ -425,7 +425,7 @@ rec {
     # blanket one: a user outside `input` still cannot open the device, and nothing here adds
     # anyone to that group.
     #
-    # OFFICIAL-REPO, verified 2026-08-08 the three-source way modules/base-packages.nix documents:
+    # OFFICIAL-REPO, verified the three-source way modules/base-packages.nix documents:
     # `pacman -Si ydotool` resolves on both live CachyOS hosts (`cachyos-extra-v3`, a rebuild of
     # the Arch repo rather than a derivative-only package), archlinux.org returns one result in
     # `extra`, and the AUR RPC returns zero. So it belongs in neither `aurOnly` nor `archRepoOn`
@@ -455,7 +455,7 @@ rec {
     "czkawka-gui"
 
     # `char-white` -- an icon theme, and the one name in this list that is NOT in the AUR either.
-    # Verified 2026-08-08 the three-source way modules/base-packages.nix documents: `pacman -Si`
+    # Verified the three-source way modules/base-packages.nix documents: `pacman -Si`
     # resolves `Repository : cachyos` on both live hosts -- that derivative's OWN repository, not
     # one of its `*-v3` rebuilds of an Arch one; archlinux.org's package search returns ZERO; and
     # the AUR RPC returns zero for both an exact `info` query and a `search`. Upstream Arch has no
@@ -492,7 +492,7 @@ rec {
   # one paragraph up: which repository carries a package is a property of the PACKAGE, not of the
   # role it happens to fill, and these tables are read by home/desktop.nix too.
   #
-  # `czkawka-gui`, verified 2026-08-08 the three-source way modules/base-packages.nix documents:
+  # `czkawka-gui`, verified the three-source way modules/base-packages.nix documents:
   # `pacman -Si czkawka-gui` on a live CachyOS box resolves `Repository : cachyos` -- that
   # derivative's OWN repository, not one of its `*-v3` rebuilds of an Arch one; archlinux.org's
   # package search returns ZERO results, so upstream Arch packages it nowhere; the AUR RPC returns

@@ -30,7 +30,7 @@
 # every opinion that HAS been formed still wins. That is the trade this option exists to take
 # deliberately rather than by accident.
 #
-# THE MEASURED STATE, AS NUMBERS RATHER THAN ADJECTIVES (verified live 2026-08-08 on a host with
+# THE MEASURED STATE, AS NUMBERS RATHER THAN ADJECTIVES (verified live on a host with
 # this package installed, reading the vendor file, the local file and the running kernel):
 #
 #   CachyOS sets 12 sysctl keys. Three of them are overridden by a local `/etc/sysctl.d/*` file,

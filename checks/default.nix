@@ -519,7 +519,7 @@ let
     ) "reconcileScript.text does not exit non-zero on a tracked AUR failure")
 
     # A source-checksum failure of one AUR package under paru refreshes that package's cached
-    # clone and retries ONCE (lmstudio-bin, 2026-10-29: a stale clone reported a bad checksum after
+    # clone and retries ONCE (lmstudio-bin: a stale clone reported a bad checksum after
     # upstream re-published the same pkgver). The retry is scoped to the checksum signature, to
     # paru (the only helper whose clone cache layout is known), and happens once.
     (check "packages/aur-checksum-failure-refreshes-clone-and-retries-once" (
@@ -945,7 +945,7 @@ let
       "pacman: ${builtins.toJSON basePkgsCachyos.nixarch.packages.pacman}, aur: ${builtins.toJSON basePkgsCachyos.nixarch.packages.aur}"
     )
 
-    # ── The CachyOS repository layer (2026-08-08) ────────────────────────────────────────────
+    # ── The CachyOS repository layer ────────────────────────────────────────────
     #
     # BOTH DIRECTIONS MATTER, and the absent one matters more. These six names exist ONLY in
     # CachyOS's own repositories -- zero results on archlinux.org, zero on the AUR RPC -- so on a
@@ -1336,7 +1336,7 @@ let
         type = lib.types.listOf lib.types.str;
         default = [ ];
       };
-      # `distro` stubbed here (2026-08-08) because modules/desktop-backend.nix now reads it to
+      # `distro` stubbed here because modules/desktop-backend.nix now reads it to
       # feed `partitionAur`'s `archRepoOn` lift. Same default as the real option in
       # ../modules/packages.nix -- "arch", the floor -- so a fixture that says nothing gets the
       # answer that cannot abort a pacman transaction, exactly as a real host would.
@@ -1829,8 +1829,8 @@ let
         # tumbler will not pull for you.
         # Both were in nixdesktop's `want` contract from the start and this table never read them, so
         # the declaration resolved to nothing. `brightnessctl` masked it for months by riding along on
-        # the niri compositor entry -- retiring niri (2026-08-02) is what exposed it, on hosts that had
-        # declared the role since April and would have come up with dead brightness keys on a reinstall.
+        # the niri compositor entry -- retiring niri is what exposed it, on hosts that had
+        # declared the role earlier and would have come up with dead brightness keys on a reinstall.
         (check "desktop-backend/brightness-resolves-without-a-compositor-carrying-it"
           (lib.elem "brightnessctl" pacmanBrightnessWallpapers)
           "pacman: ${builtins.toJSON pacmanBrightnessWallpapers}"

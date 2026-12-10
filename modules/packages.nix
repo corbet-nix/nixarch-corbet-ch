@@ -471,8 +471,8 @@ let
                 aur_install_one "$pkg"
                 ${lib.optionalString (cfg.aurHelper == "paru") ''
                   # A checksum failure on a package whose PKGBUILD upstream changed in place (the
-                  # AUR maintainer re-published the same pkgver with new sums: lmstudio-bin,
-                  # 2026-10-29) is usually paru's CACHED CLONE being stale, not a bad package:
+                  # AUR maintainer re-published the same pkgver with new sums: lmstudio-bin)
+                  # is usually paru's CACHED CLONE being stale, not a bad package:
                   # refresh that clone and retry ONCE. Any other failure, and a second failure,
                   # are reported exactly as before.
                   if [ "$aur_one_rc" -ne 0 ] && printf '%s' "$aur_one_out" | grep -qiE 'did not pass the validity check|failure while verifying source|checksum'; then

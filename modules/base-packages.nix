@@ -24,7 +24,7 @@
 # use anyway; leave `packages.enable` to them.") — this module just never adds a SECOND, redundant
 # gate on top.
 #
-# VERIFICATION METHOD, per entry below (checked 2026-08-07, three independent sources, the same
+# VERIFICATION METHOD, per entry below (checked with three independent sources, the same
 # method modules/packages.nix's own reconciler already assumes and nixagent's lib/agents.nix
 # documents in full): `pacman -Si <name>` on a live CachyOS box, which reports the repository a
 # name resolves in but CANNOT by itself distinguish a derivative's own repository from its rebuild
@@ -48,10 +48,10 @@
     # only; it does not rebuild anything itself.
     "rebuild-detector"
 
-    # `arch-chroot`, `genfstab`, `pacstrap`. Reported installed today on the desktop container;
-    # confirmed ABSENT here on the Elitebook laptop (`pacman -Qi
-    # arch-install-scripts` — not found). So this is not currently a uniform fact about the
-    # fleet, only a uniform declaration. Its use is provisioning and disaster recovery
+    # `arch-chroot`, `genfstab`, `pacstrap`. It is installed on some hosts and ABSENT on
+    # others (`pacman -Qi arch-install-scripts` reports not found where it is absent). So this
+    # is not currently a uniform fact about the fleet, only a uniform declaration. Its use is
+    # provisioning and disaster recovery
     # (building/chrooting into a new or broken install), not daily operation, which is why a
     # host going without it day-to-day was never a problem worth noticing before now.
     "arch-install-scripts"
@@ -82,8 +82,8 @@
   # test the five entries above pass — so they are declared HERE and published into the sink from
   # the inside, exactly as this file's own header describes.
   #
-  # THE DISTRO GATE IS CORRECTNESS, NOT AN OPTIMISATION. Verified three ways per name (2026-08-08,
-  # the method this file's header already documents): `pacman -Si` on BOTH live CachyOS hosts
+  # THE DISTRO GATE IS CORRECTNESS, NOT AN OPTIMISATION. Verified three ways per name (the method
+  # this file's header already documents): `pacman -Si` on BOTH live CachyOS hosts
   # reports `Repository : cachyos` — CachyOS's OWN repository, not one of its `*-v3` rebuilds of an
   # Arch one; archlinux.org's package search returns ZERO results for every one of them; the AUR
   # RPC returns zero as well. So unlike `paru` below — AUR-only upstream, and therefore installable

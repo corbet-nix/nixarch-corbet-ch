@@ -9,7 +9,7 @@
 #   1. AN EXPLICITLY-INSTALLED PACKAGE NOBODY DECLARED. `pacman -Qdtq` -- what pruneOrphans walks
 #      -- lists orphaned DEPENDENCIES. A package someone installed on purpose is not an orphan and
 #      is never questioned, so undeclared software accumulates silently and forever. Found this
-#      way on 2026-08-11: `brightnessctl` and `cachyos-wallpapers` (both declared as nixdesktop
+#      way: `brightnessctl` and `cachyos-wallpapers` (both declared as nixdesktop
 #      ROLES that no Arch role table read, so the declaration resolved to nothing), `kanshi`
 #      (deliberately retired the night before; the package outlived its declaration), and two
 #      leftovers from a broken AUR build.
