@@ -872,6 +872,12 @@ let
       && !(lib.hasInfix "members=$(pacman -Sgq" packagesAuditText)
     ) "audit script does not use the single-query group-index shape")
 
+    # A declared dependency string with a version floor ("nodejs>=26.10.0-2") is what the reconciler's `pacman -T`
+    # accepts; the audit compares names, so it must cut the constraint off before it compares.
+    (check "packages-audit/declared-entries-lose-their-version-constraint" (
+      lib.hasInfix "declared=$(printf '%s\\n' \"$declared\" | sed 's/[<>=].*//')" packagesAuditText
+    ) "audit script does not strip version constraints from the declared names")
+
     (check "packages-audit/execstart-is-the-checked-script"
       (
         packagesAuditOn.systemd.services.nixarch-packages-audit.serviceConfig.ExecStart

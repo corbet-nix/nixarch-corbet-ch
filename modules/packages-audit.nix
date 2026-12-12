@@ -55,6 +55,11 @@ let
 
     declared=${lib.escapeShellArg (lib.concatStringsSep "\n" (lib.unique (cfg.pacman ++ cfg.aur)))}
 
+    # A declared entry may be a `pacman -T` dependency string with a version floor (`nodejs>=26.10.0-2`), which the
+    # reconciler accepts as it is. `pacman -Qeq` lists bare names, so compare the name part only; without this a
+    # constrained entry reads as undeclared and its package is reported as "installed but not declared" forever.
+    declared=$(printf '%s\n' "$declared" | sed 's/[<>=].*//')
+
     # Groups (base, base-devel) expand to their members; a declared group means every package in
     # it is declared. Without this every member of base-devel reads as undeclared.
     #
