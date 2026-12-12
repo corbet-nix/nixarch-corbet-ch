@@ -136,7 +136,9 @@ plain lists, so definitions from several modules concatenate.
 ### `nixarch.packages.audit`
 
 A timer-driven report of installed-but-undeclared packages and commands that
-exist in more than one prefix. It installs, removes and fails nothing.
+exist in more than one prefix. It installs, removes and fails nothing. A declared
+entry with a version constraint (`nodejs>=26.10.0-2`) counts as declared under its
+bare package name.
 
 | Option | Type | Default | Purpose |
 |---|---|---|---|
@@ -307,7 +309,7 @@ against a live machine.
 | Section | What it verifies |
 |---|---|
 | `packages` | Declared `pacman`/`aur` lists round-trip and concatenate; pruning defaults off and the two prune toggles are independent; `effectiveKeep` always contains the package-manager floor; the reconcile unit exists only when enabled and carries the host PATH; the generated script uses an `if`-guarded AUR batch with per-package fallback and non-zero exit on failure; every `syncDbPolicy` variant renders the expected gate and never a bare `pacman -Sy`. |
-| `packages-audit` | The audit service and timer exist only when enabled; the timer is not wanted by the activation target; the service has a finite timeout; group membership is read with one batched `pacman -Sgg` query. |
+| `packages-audit` | The audit service and timer exist only when enabled; the timer is not wanted by the activation target; the service has a finite timeout; group membership is read with one batched `pacman -Sgg` query; a declared entry with a version constraint is compared by its name part. |
 | `base-packages` | The uniform package names are always present; `paru` is AUR on `arch` and pacman on `cachyos`, never both; CachyOS repository names appear only on the `cachyos` floor; the lists concatenate with a consumer's own. |
 | `device-gids` | A gid map renders into `users.groups`; the `tty` entry arms the devpts unit; an empty map or a disabled module is inert; nixiam's device groups become per-key defaults and a partial override keeps the untouched siblings. |
 | `gshadow-sync` | The unit exists, is ordered after `userborn`/`gid-migrate` and before `shadow.service`, is wanted by both `multi-user.target` and `shadow.service`, and is not `RemainAfterExit`. |
