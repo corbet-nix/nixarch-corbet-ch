@@ -107,6 +107,11 @@
         # Pacman HTTP caching proxy mirrorlists, optional PostTransaction paccache hook, and
         # mirror-ranking timer masking. See modules/pacman-cache.nix.
         pacman-cache = ./modules/pacman-cache.nix;
+
+        # Declarative /etc/pacman.conf and custom (optionally signed) pacman repositories,
+        # with key import/local-signing and isolated single-repository database bootstrap
+        # units. See modules/pacman-repos.nix.
+        pacman-repos = ./modules/pacman-repos.nix;
       };
       nixosModules = {
         # NixOS realises users with the same userborn as system-manager and

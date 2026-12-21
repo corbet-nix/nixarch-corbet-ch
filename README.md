@@ -14,7 +14,7 @@ currently empty; modules are exported individually as described below.
 
 | Output | Names | Purpose |
 |---|---|---|
-| `systemManagerModules` | `gshadow-sync`, `device-gids`, `packages`, `packages-audit`, `safety-upgrade`, `base-packages`, `foreign-service`, `logrotate`, `pacman-cache`, `gcroot-guard`, `desktop-backend`, `audio-backend`, `shelly`, `cachyos-tools`, `cachyos-settings` | Modules for a `system-manager` configuration. |
+| `systemManagerModules` | `gshadow-sync`, `device-gids`, `packages`, `packages-audit`, `safety-upgrade`, `base-packages`, `foreign-service`, `logrotate`, `pacman-cache`, `pacman-repos`, `gcroot-guard`, `desktop-backend`, `audio-backend`, `shelly`, `cachyos-tools`, `cachyos-settings` | Modules for a `system-manager` configuration. |
 | `nixosModules` | `gshadow-sync`, `device-gids`, `default` (`gshadow-sync`) | The same modules for NixOS, where the underlying mechanisms are identical. |
 | `homeManagerModules` | `shell`, `dev`, `desktop`, `audio` | Modules for a Home Manager configuration. |
 | `packages.x86_64-linux.pacutils-build` | `pkgs/pacutils/` | The build of the pacutils repair package for CachyOS Pacman 7.1 in an isolated Arch container through a BuildKit daemon you provide; see [`pkgs/pacutils/README.md`](pkgs/pacutils/README.md). |
@@ -292,6 +292,30 @@ overwrite them, and optionally installs a `PostTransaction` ALPM hook running
 | `nixarch.pacmanCache.pruneLocalCache.hookName` | string | `"90-paccache.hook"` | Filename of the ALPM hook under `/etc/pacman.d/hooks/`. |
 | `nixarch.pacmanCache.maskedTimers` | list of string | `["cachyos-rate-mirrors.timer"]` on `cachyos`, else `[]` | Timer units passed to `systemd.maskedUnits` when enabled and non-empty. |
 
+### `nixarch.pacmanRepos`
+
+Declaratively manages `/etc/pacman.conf` (with `replaceExisting = true` and
+mode `0644`) and appends custom repository sections after the base repositories
+so official and derivative repositories win package-name collisions. Signed
+repositories install their public key into `/etc/pacman.d/<name>.asc` (mode
+`0444`, stored in `text`) and create a oneshot key import/local-signing unit
+plus an optional isolated single-repository database bootstrap unit ordered
+before `nixarch-packages-reconcile.service`.
+
+| Option | Type | Default | Purpose |
+|---|---|---|---|
+| `nixarch.pacmanRepos.enable` | bool | `false` | Enable `/etc/pacman.conf` rendering and declared custom repositories. |
+| `nixarch.pacmanRepos.managePacmanConf` | bool | `true` | Render `/etc/pacman.conf` (`replaceExisting = true`, mode `0644`). |
+| `nixarch.pacmanRepos.baseConfText` | lines | generated from `distro` | Base `[options]` and distro repository sections placed before custom repos; consumer-overridable. |
+| `nixarch.pacmanRepos.repos` | attribute set of submodule | `{}` | Custom pacman repositories appended after `baseConfText`. |
+| `nixarch.pacmanRepos.repos.<name>.server` | string | — | Repository `Server =` URL (asserted non-empty). |
+| `nixarch.pacmanRepos.repos.<name>.sigLevel` | string | `"Required"` | Repository `SigLevel =` setting. |
+| `nixarch.pacmanRepos.repos.<name>.publicKey` | null or (path or string) | `null` | Armored public key content or Nix path read via `builtins.readFile` into `text`. |
+| `nixarch.pacmanRepos.repos.<name>.fingerprint` | null or string | `null` | 40-character uppercase hex fingerprint; asserted non-null iff `publicKey` is non-null. |
+| `nixarch.pacmanRepos.repos.<name>.bootstrapDb` | bool | `true` | Generate a oneshot unit fetching this repository database alone via a temporary config. |
+| `nixarch.pacmanRepos.repos.<name>.keyServiceName` | string | `"${name}-key"` | Systemd unit name (without `.service`) for the key import/local-sign unit. |
+| `nixarch.pacmanRepos.repos.<name>.dbServiceName` | string | `"${name}-db"` | Systemd unit name (without `.service`) for the database bootstrap unit. |
+
 ### `nixarch.home.shell`
 
 | Option | Type | Default | Purpose |
@@ -372,6 +396,7 @@ against a live machine.
 | `cachyos-settings` | Off by default; enabling on CachyOS adds exactly `cachyos-settings`; other distros emit nothing and fail an assertion. |
 | `logrotate` | Off by default; enabling adds exactly `logrotate` and a timer-enable oneshot ordered after the reconciler without a hard `require`; no `/etc` symlink for the timer is rendered; drop-ins render under `logrotate.d/<name>` with `replaceExisting`. |
 | `pacman-cache` | Off by default; empty `proxyUrl` fails an assertion when enabled; trailing `/` in `proxyUrl` is stripped; Arch writes `mirrorlist` (proxy first, fallback second) with no CachyOS lists or masked timers; CachyOS adds both CachyOS mirrorlists and masks `cachyos-rate-mirrors.timer`; enabling `pruneLocalCache` adds `pacman-contrib` and writes the `PostTransaction` `paccache -rk<N>` hook; per-key/per-field `mkDefault` preserves defaults on custom or partial mirrorlist overrides. |
+| `pacman-repos` | Off by default; renders `/etc/pacman.conf` (0644, `replaceExisting`) with CachyOS repos only on `cachyos` and custom sections after `[multilib]`; installs public keys (string or path via `builtins.readFile`) as `text` (0444); creates key import/local-sign and isolated single-repo DB bootstrap units with host `PATH` and reconcile ordering; unsigned repos with `bootstrapDb = false` create no services; `managePacmanConf = false` and `baseConfText` overrides work; assertions catch missing/invalid fingerprints and bad repo names. |
 | `foreign-service` | Empty `foreignServices` is inert; string and path `configFiles` render with `replaceExisting = true`; the reapply oneshot sets `wantedBy`, `Type`, `RemainAfterExit`, host `PATH`, and `restartTriggers` tracking `environment.etc.<dest>.source`; `restartUnits`, `reapply`, and the empty-actions warning branch render as declared. |
 | `home-shell` | Off by default; enabling turns on `programs.{fish,starship,zoxide,fzf}` at `mkDefault`, and consumer overrides win without conflict. |
 | `home-dev` | Off by default; enabling turns on `programs.git` defaults and `programs.direnv` + `nix-direnv` at `mkDefault`, keeps `userName`/`userEmail` unset until supplied, and lets consumer overrides win. |

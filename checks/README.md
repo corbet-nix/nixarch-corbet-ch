@@ -177,6 +177,23 @@ consumed by `home/shell.nix` and `home/dev.nix`.
   `1`, and a custom `hookName`); adding an extra mirrorlist key or overriding `fallbackServers`
   preserves the remaining `mkDefault` mirrorlist entries and `proxyPath`. All evaluated configs are
   also swept by `etc-source` (`liveSourceOffenders`).
+- **`pacman-repos`** — off by default, contributing no `/etc` entries, services, or assertions;
+  on both `"cachyos"` and `"arch"`, renders `/etc/pacman.conf` (`mode = "0644"`,
+  `replaceExisting = true`) with `[cachyos*]` repositories only on `"cachyos"` and custom
+  sections appended after `[multilib]` (checked by `firstInfixIndex`) carrying `SigLevel =` and
+  `Server =`; installs signed repository keys (inline string or Nix path via `builtins.readFile`)
+  at `/etc/pacman.d/<name>.asc` (`mode = "0444"`, `replaceExisting = true`, always in `text`,
+  never `source`); renders key oneshot units ordered before `nixarch-packages-reconcile.service`
+  and after `local-fs.target` with host `PATH`, `pacman-key --init` guard, `--add`,
+  `--lsign-key`, and `--list-keys`; renders DB bootstrap oneshot units ordered after
+  `network-online.target` (plus the key unit when present) and before the reconciler, running
+  `pacman -Sy --config "$conf" --noconfirm` against a private single-repo config with
+  keep-existing-DB fallback (`exit 0` if present, `exit 1` if missing); unsigned repositories with
+  `bootstrapDb = false` render only the config section and zero services; `managePacmanConf = false`
+  omits `/etc/pacman.conf` while keeping repository units; custom `baseConfText` overrides the
+  default base text; assertions catch `publicKey` without `fingerprint`, `fingerprint` without
+  `publicKey`, invalid fingerprints, and invalid repo names (`/` and `]`). All valid evaluated
+  configs are also swept by `etc-source` (`liveSourceOffenders`).
 - **`foreign-service`** — an empty `nixarch.foreignServices` attrset is inert; string
   `configFiles` entries render as `text` with `replaceExisting = true` and a store-path
   `source`, while path entries render as `source` with `replaceExisting = true`; the bridge
@@ -227,7 +244,7 @@ defaults with `--arg nixdesktop <path>` or `--arg nixaudio <path>` when either l
 
 ```console
 $ nix eval --raw .#checks.x86_64-linux.eval-checks.passedCount
-194
+208
 $ nix-instantiate --eval --strict -A eval-checks.passedCount checks
 ```
 
@@ -235,7 +252,7 @@ A failing check throws before that derivation attribute even exists, with every 
 name and a `got: ...` detail — not just the first one:
 
 ```
-error: nixarch eval-checks FAILED (1/194):
+error: nixarch eval-checks FAILED (1/208):
   - packages/prune-undeclared-defaults-off: got: true
 ```
 

@@ -2897,6 +2897,372 @@ let
   ];
 
   # ═══════════════════════════════════════════════════════════════════════════════════════════
+  # pacman-repos (modules/pacman-repos.nix)
+  # ═══════════════════════════════════════════════════════════════════════════════════════════
+
+  evalPacmanRepos =
+    extraConfig:
+    evalMod [
+      ../modules/pacman-repos.nix
+      ../modules/packages.nix
+      extraConfig
+    ];
+
+  syntheticPubKey = "synthetic-public-key-placeholder\n";
+  syntheticFpr = "0123456789ABCDEF0123456789ABCDEF01234567";
+  syntheticRepoServer = "http://repo.example/custom-aur/$arch";
+
+  sectionTail =
+    header: conf:
+    let
+      parts = lib.splitString header conf;
+    in
+    if builtins.length parts < 2 then "" else lib.last parts;
+
+  pacmanReposDisabled = evalPacmanRepos { };
+  pacmanReposCachyos = evalPacmanRepos {
+    nixarch.packages.distro = "cachyos";
+    nixarch.pacmanRepos = {
+      enable = true;
+      repos.custom-aur = {
+        server = syntheticRepoServer;
+        publicKey = syntheticPubKey;
+        fingerprint = syntheticFpr;
+      };
+    };
+  };
+  pacmanReposArch = evalPacmanRepos {
+    nixarch.packages.distro = "arch";
+    nixarch.pacmanRepos = {
+      enable = true;
+      repos.custom-aur = {
+        server = syntheticRepoServer;
+        publicKey = syntheticPubKey;
+        fingerprint = syntheticFpr;
+      };
+    };
+  };
+  pacmanReposPathKey = evalPacmanRepos {
+    nixarch.pacmanRepos = {
+      enable = true;
+      repos.path-repo = {
+        server = "http://repo.example/path-repo/$arch";
+        publicKey = ../LICENSE-MIT;
+        fingerprint = syntheticFpr;
+      };
+    };
+  };
+  pacmanReposUnsigned = evalPacmanRepos {
+    nixarch.pacmanRepos = {
+      enable = true;
+      repos.local-unsigned = {
+        server = "http://repo.example/unsigned/$arch";
+        sigLevel = "Optional TrustAll";
+        publicKey = null;
+        bootstrapDb = false;
+      };
+    };
+  };
+  pacmanReposNoManageConf = evalPacmanRepos {
+    nixarch.pacmanRepos = {
+      enable = true;
+      managePacmanConf = false;
+      repos.custom-aur = {
+        server = syntheticRepoServer;
+        publicKey = syntheticPubKey;
+        fingerprint = syntheticFpr;
+      };
+    };
+  };
+  pacmanReposCustomBase = evalPacmanRepos {
+    nixarch.pacmanRepos = {
+      enable = true;
+      baseConfText = ''
+        [options]
+        Architecture = auto
+
+        [core]
+        Include = /etc/pacman.d/custom-mirrorlist
+      '';
+      repos.custom-aur = {
+        server = syntheticRepoServer;
+      };
+    };
+  };
+  pacmanReposKeyNoFpr = evalPacmanRepos {
+    nixarch.pacmanRepos = {
+      enable = true;
+      repos.custom-aur = {
+        server = syntheticRepoServer;
+        publicKey = syntheticPubKey;
+      };
+    };
+  };
+  pacmanReposFprNoKey = evalPacmanRepos {
+    nixarch.pacmanRepos = {
+      enable = true;
+      repos.custom-aur = {
+        server = syntheticRepoServer;
+        fingerprint = syntheticFpr;
+      };
+    };
+  };
+  pacmanReposBadFpr = evalPacmanRepos {
+    nixarch.pacmanRepos = {
+      enable = true;
+      repos.custom-aur = {
+        server = syntheticRepoServer;
+        publicKey = syntheticPubKey;
+        fingerprint = "not-a-valid-fingerprint";
+      };
+    };
+  };
+  pacmanReposBadNames = evalPacmanRepos {
+    nixarch.pacmanRepos = {
+      enable = true;
+      repos."bad/repo" = {
+        server = "http://repo.example/bad-slash/$arch";
+      };
+      repos."bad]repo" = {
+        server = "http://repo.example/bad-bracket/$arch";
+      };
+    };
+  };
+
+  pacmanReposChecks = [
+    (check "pacman-repos/disabled-renders-nothing"
+      (
+        !pacmanReposDisabled.nixarch.pacmanRepos.enable
+        && pacmanReposDisabled.environment.etc == { }
+        && pacmanReposDisabled.systemd.services == { }
+        && pacmanReposDisabled.assertions == [ ]
+      )
+      "etc=${builtins.toJSON (builtins.attrNames pacmanReposDisabled.environment.etc)}, services=${builtins.toJSON (builtins.attrNames pacmanReposDisabled.systemd.services)}"
+    )
+
+    (check "pacman-repos/cachyos-conf-mode-and-repo-order" (
+      let
+        entry = pacmanReposCachyos.environment.etc."pacman.conf" or { };
+        conf = entry.text or "";
+        tail = sectionTail "[custom-aur]" conf;
+        cachyIdx = firstInfixIndex "[cachyos-v3]" conf;
+        coreIdx = firstInfixIndex "[core]" conf;
+        multiIdx = firstInfixIndex "[multilib]" conf;
+        customIdx = firstInfixIndex "[custom-aur]" conf;
+      in
+      pacmanReposCachyos.assertions != [ ]
+      && lib.all (a: a.assertion) pacmanReposCachyos.assertions
+      && (entry.replaceExisting or false) == true
+      && (entry.mode or null) == "0644"
+      && lib.hasInfix "DisableSandbox" conf
+      && lib.hasInfix "HoldPkg = pacman glibc" conf
+      && lib.hasInfix "Architecture = auto" conf
+      && lib.hasInfix "CheckSpace" conf
+      && lib.hasInfix "ParallelDownloads = 5" conf
+      && lib.hasInfix "DownloadUser = alpm" conf
+      && lib.hasInfix "SigLevel = Required DatabaseOptional" conf
+      && lib.hasInfix "LocalFileSigLevel = Optional" conf
+      && lib.hasInfix "[cachyos-v3]" conf
+      && lib.hasInfix "[cachyos-core-v3]" conf
+      && lib.hasInfix "[cachyos-extra-v3]" conf
+      && lib.hasInfix "[cachyos]" conf
+      && lib.hasInfix "Include = /etc/pacman.d/cachyos-v3-mirrorlist" conf
+      && lib.hasInfix "Include = /etc/pacman.d/cachyos-mirrorlist" conf
+      && lib.hasInfix "[core]" conf
+      && lib.hasInfix "[extra]" conf
+      && lib.hasInfix "[multilib]" conf
+      && cachyIdx != null
+      && coreIdx != null
+      && multiIdx != null
+      && customIdx != null
+      && cachyIdx < coreIdx
+      && coreIdx < multiIdx
+      && multiIdx < customIdx
+      && lib.hasInfix "SigLevel = Required\n" tail
+      && lib.hasInfix "Server = ${syntheticRepoServer}\n" tail
+    ) "conf=${builtins.toJSON (pacmanReposCachyos.environment.etc."pacman.conf" or null)}")
+
+    (check "pacman-repos/arch-conf-omits-cachyos-and-appends-custom-after-multilib" (
+      let
+        entry = pacmanReposArch.environment.etc."pacman.conf" or { };
+        conf = entry.text or "";
+        tail = sectionTail "[custom-aur]" conf;
+        multiIdx = firstInfixIndex "[multilib]" conf;
+        customIdx = firstInfixIndex "[custom-aur]" conf;
+      in
+      lib.all (a: a.assertion) pacmanReposArch.assertions
+      && (entry.replaceExisting or false) == true
+      && (entry.mode or null) == "0644"
+      && !(lib.hasInfix "[cachyos-v3]" conf)
+      && !(lib.hasInfix "[cachyos-core-v3]" conf)
+      && !(lib.hasInfix "[cachyos-extra-v3]" conf)
+      && !(lib.hasInfix "[cachyos]" conf)
+      && lib.hasInfix "[core]" conf
+      && lib.hasInfix "[extra]" conf
+      && lib.hasInfix "[multilib]" conf
+      && multiIdx != null
+      && customIdx != null
+      && multiIdx < customIdx
+      && lib.hasInfix "SigLevel = Required\n" tail
+      && lib.hasInfix "Server = ${syntheticRepoServer}\n" tail
+    ) "conf=${builtins.toJSON (pacmanReposArch.environment.etc."pacman.conf" or null)}")
+
+    (check "pacman-repos/signed-repo-installs-asc-key-0444-in-text"
+      (lib.all
+        (
+          cfg:
+          let
+            keyEntry = cfg.environment.etc."pacman.d/custom-aur.asc" or { };
+          in
+          (keyEntry.replaceExisting or false) == true
+          && (keyEntry.mode or null) == "0444"
+          && (keyEntry.text or null) == syntheticPubKey
+          && !(keyEntry ? source)
+        )
+        [
+          pacmanReposCachyos
+          pacmanReposArch
+        ]
+      )
+      "cachyos=${builtins.toJSON (pacmanReposCachyos.environment.etc."pacman.d/custom-aur.asc" or null)}"
+    )
+
+    (check "pacman-repos/path-public-key-reads-into-text-not-source" (
+      let
+        keyEntry = pacmanReposPathKey.environment.etc."pacman.d/path-repo.asc" or { };
+      in
+      (keyEntry.replaceExisting or false) == true
+      && (keyEntry.mode or null) == "0444"
+      && (keyEntry.text or null) == builtins.readFile ../LICENSE-MIT
+      && !(keyEntry ? source)
+    ) "entry=${builtins.toJSON (pacmanReposPathKey.environment.etc."pacman.d/path-repo.asc" or null)}")
+
+    (check "pacman-repos/key-service-shape-ordering-and-script" (lib.all
+      (
+        cfg:
+        let
+          svc = cfg.systemd.services.custom-aur-key or { };
+          sc = svc.serviceConfig or { };
+          script = svc.script or "";
+        in
+        (svc.wantedBy or [ ]) == [ "multi-user.target" ]
+        && lib.elem "nixarch-packages-reconcile.service" (svc.before or [ ])
+        && lib.elem "local-fs.target" (svc.after or [ ])
+        && (sc.Type or null) == "oneshot"
+        && (sc.RemainAfterExit or false) == true
+        && lib.hasInfix "PATH=${hostPaths.hostPath}" script
+        && lib.hasInfix "export PATH" script
+        && lib.hasInfix "pacman-key --init" script
+        && lib.hasInfix "/etc/pacman.d/custom-aur.asc" script
+        && lib.hasInfix "--add" script
+        && lib.hasInfix "--lsign-key" script
+        && lib.hasInfix "--list-keys" script
+        && lib.hasInfix ">/dev/null" script
+        && lib.hasInfix syntheticFpr script
+      )
+      [
+        pacmanReposCachyos
+        pacmanReposArch
+      ]
+    ) "svc=${builtins.toJSON (pacmanReposCachyos.systemd.services.custom-aur-key or null)}")
+
+    (check "pacman-repos/db-service-shape-ordering-and-isolated-sync" (lib.all
+      (
+        cfg:
+        let
+          svc = cfg.systemd.services.custom-aur-db or { };
+          sc = svc.serviceConfig or { };
+          script = svc.script or "";
+        in
+        (svc.wantedBy or [ ]) == [ "multi-user.target" ]
+        && lib.elem "network-online.target" (svc.after or [ ])
+        && lib.elem "custom-aur-key.service" (svc.after or [ ])
+        && lib.elem "network-online.target" (svc.wants or [ ])
+        && lib.elem "custom-aur-key.service" (svc.wants or [ ])
+        && lib.elem "nixarch-packages-reconcile.service" (svc.before or [ ])
+        && (sc.Type or null) == "oneshot"
+        && (sc.RemainAfterExit or false) == true
+        && lib.hasInfix "PATH=${hostPaths.hostPath}" script
+        && lib.hasInfix "export PATH" script
+        && lib.hasInfix "pacman-conf DBPath" script
+        && lib.hasInfix "SigLevel = Required DatabaseRequired" script
+        && lib.hasInfix "[custom-aur]" script
+        && lib.hasInfix "SigLevel = Required" script
+        && lib.hasInfix "Server = ${syntheticRepoServer}" script
+        && lib.hasInfix ''pacman -Sy --config "$conf" --noconfirm'' script
+        && lib.hasInfix "exit 0" script
+        && lib.hasInfix "exit 1" script
+      )
+      [
+        pacmanReposCachyos
+        pacmanReposArch
+      ]
+    ) "svc=${builtins.toJSON (pacmanReposCachyos.systemd.services.custom-aur-db or null)}")
+
+    (check "pacman-repos/unsigned-no-bootstrap-renders-section-only-zero-services"
+      (
+        let
+          conf = pacmanReposUnsigned.environment.etc."pacman.conf".text or "";
+          tail = sectionTail "[local-unsigned]" conf;
+        in
+        lib.all (a: a.assertion) pacmanReposUnsigned.assertions
+        && lib.hasInfix "[local-unsigned]" conf
+        && lib.hasInfix "SigLevel = Optional TrustAll\n" tail
+        && lib.hasInfix "Server = http://repo.example/unsigned/$arch\n" tail
+        && !(pacmanReposUnsigned.environment.etc ? "pacman.d/local-unsigned.asc")
+        && pacmanReposUnsigned.systemd.services == { }
+      )
+      "etc=${builtins.toJSON (builtins.attrNames pacmanReposUnsigned.environment.etc)}, services=${builtins.toJSON (builtins.attrNames pacmanReposUnsigned.systemd.services)}"
+    )
+
+    (check "pacman-repos/manage-pacman-conf-false-skips-conf-but-keeps-repo-units"
+      (
+        !(pacmanReposNoManageConf.environment.etc ? "pacman.conf")
+        && pacmanReposNoManageConf.environment.etc ? "pacman.d/custom-aur.asc"
+        && pacmanReposNoManageConf.systemd.services ? custom-aur-key
+        && pacmanReposNoManageConf.systemd.services ? custom-aur-db
+      )
+      "etc=${builtins.toJSON (builtins.attrNames pacmanReposNoManageConf.environment.etc)}, services=${builtins.toJSON (builtins.attrNames pacmanReposNoManageConf.systemd.services)}"
+    )
+
+    (check "pacman-repos/custom-base-conf-overrides-default-and-keeps-custom-repo" (
+      let
+        conf = pacmanReposCustomBase.environment.etc."pacman.conf".text or "";
+        coreIdx = firstInfixIndex "[core]" conf;
+        customIdx = firstInfixIndex "[custom-aur]" conf;
+      in
+      lib.hasInfix "Include = /etc/pacman.d/custom-mirrorlist" conf
+      && !(lib.hasInfix "DisableSandbox" conf)
+      && coreIdx != null
+      && customIdx != null
+      && coreIdx < customIdx
+    ) "conf=${builtins.toJSON (pacmanReposCustomBase.environment.etc."pacman.conf".text or null)}")
+
+    (check "pacman-repos/assertion-catches-key-without-fingerprint"
+      (lib.any (a: !a.assertion) pacmanReposKeyNoFpr.assertions)
+      "assertions=${builtins.toJSON (map (a: a.assertion) pacmanReposKeyNoFpr.assertions)}"
+    )
+
+    (check "pacman-repos/assertion-catches-fingerprint-without-key"
+      (lib.any (a: !a.assertion) pacmanReposFprNoKey.assertions)
+      "assertions=${builtins.toJSON (map (a: a.assertion) pacmanReposFprNoKey.assertions)}"
+    )
+
+    (check "pacman-repos/assertion-catches-bad-fingerprint"
+      (lib.any (a: !a.assertion) pacmanReposBadFpr.assertions)
+      "assertions=${builtins.toJSON (map (a: a.assertion) pacmanReposBadFpr.assertions)}"
+    )
+
+    (check "pacman-repos/assertion-catches-bad-repo-names" (
+      let
+        failedMsgs = map (a: a.message) (lib.filter (a: !a.assertion) pacmanReposBadNames.assertions);
+      in
+      lib.any (m: lib.hasInfix "bad/repo" m) failedMsgs
+      && lib.any (m: lib.hasInfix "bad]repo" m) failedMsgs
+    ) "assertions=${builtins.toJSON (lib.filter (a: !a.assertion) pacmanReposBadNames.assertions)}")
+  ];
+
+  # ═══════════════════════════════════════════════════════════════════════════════════════════
   # THE DEFECT CLASS, guarded across every module rather than only the one that got it wrong.
   #
   # An `environment.etc` entry whose `source` is a plain absolute-path STRING pointing OUTSIDE the
@@ -2953,6 +3319,13 @@ let
     pacmanCachePrune1
     pacmanCacheCustomMirrorlist
     pacmanCacheOverrideField
+    pacmanReposDisabled
+    pacmanReposCachyos
+    pacmanReposArch
+    pacmanReposPathKey
+    pacmanReposUnsigned
+    pacmanReposNoManageConf
+    pacmanReposCustomBase
     foreignServiceEtc
   ];
 
@@ -3638,6 +4011,7 @@ let
     ++ cachyosSettingsChecks
     ++ logrotateChecks
     ++ pacmanCacheChecks
+    ++ pacmanReposChecks
     ++ foreignServiceChecks
     ++ homeShellChecks
     ++ homeDevChecks
