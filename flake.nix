@@ -118,6 +118,11 @@
         # Isolates makepkg Cargo builds from user Cargo config linker overrides via an
         # /etc/makepkg.conf.d/*.conf drop-in. See modules/makepkg-cargo.nix.
         makepkg-cargo = ./modules/makepkg-cargo.nix;
+
+        # Puts the system-manager bin directory ahead of /usr/bin for non-login zsh and fish
+        # via the distros' own drop-in points (/etc/zsh/zshenv, /etc/fish/conf.d/). See
+        # modules/client-path.nix.
+        client-path = ./modules/client-path.nix;
       };
       nixosModules = {
         # NixOS realises users with the same userborn as system-manager and

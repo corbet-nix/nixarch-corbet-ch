@@ -3423,6 +3423,10 @@ let
     makepkgCargoEmpty
     makepkgCargoEnabled
     makepkgCargoCustom
+    clientPathDefault
+    clientPathNoZsh
+    clientPathNoFish
+    clientPathCustom
     foreignServiceEtc
   ];
 
@@ -4205,6 +4209,107 @@ let
     ) "got: ${builtins.toJSON makepkgCargoCustom.environment.etc}")
   ];
 
+  # ═══════════════════════════════════════════════════════════════════════════════════════════
+  # client-path (modules/client-path.nix)
+  # ═══════════════════════════════════════════════════════════════════════════════════════════
+
+  evalClientPath =
+    extraConfig:
+    evalMod [
+      ../modules/client-path.nix
+      extraConfig
+    ];
+
+  clientPathDisabled = evalClientPath { };
+  clientPathDefault = evalClientPath { nixarch.clientPath.enable = true; };
+  clientPathNoZsh = evalClientPath {
+    nixarch.clientPath = {
+      enable = true;
+      zsh.enable = false;
+    };
+  };
+  clientPathNoFish = evalClientPath {
+    nixarch.clientPath = {
+      enable = true;
+      fish.enable = false;
+    };
+  };
+  clientPathCustom = evalClientPath {
+    nixarch.clientPath = {
+      enable = true;
+      binDir = "/opt/example/bin";
+      fish.dropInName = "80-example-path.fish";
+    };
+  };
+
+  clientPathZshEntry = clientPathDefault.environment.etc."zsh/zshenv";
+  clientPathFishEntry = clientPathDefault.environment.etc."fish/conf.d/10-system-manager-path.fish";
+
+  clientPathChecks = [
+    (check "client-path/disabled-renders-nothing" (
+      !clientPathDisabled.nixarch.clientPath.enable && clientPathDisabled.environment.etc == { }
+    ) "got etc=${builtins.toJSON (builtins.attrNames clientPathDisabled.environment.etc)}")
+
+    (check "client-path/defaults-render-both-files-replace-existing"
+      (
+        clientPathDefault.environment.etc ? "zsh/zshenv"
+        && clientPathDefault.environment.etc ? "fish/conf.d/10-system-manager-path.fish"
+        && clientPathZshEntry.replaceExisting == true
+        && clientPathFishEntry.replaceExisting == true
+        && lib.hasInfix "/run/system-manager/sw/bin" clientPathZshEntry.text
+        && lib.hasInfix "/run/system-manager/sw/bin" clientPathFishEntry.text
+      )
+      "got: ${
+        builtins.toJSON (
+          lib.mapAttrs (_: e: {
+            inherit (e) replaceExisting;
+            text = e.text or null;
+          }) clientPathDefault.environment.etc
+        )
+      }"
+    )
+
+    (check "client-path/zsh-text-dedupes-then-prepends-and-exports" (
+      let
+        lines = lib.filter (l: l != "") (lib.splitString "\n" clientPathZshEntry.text);
+        pathLine = lib.findFirst (l: lib.hasInfix "path=(" l) "" lines;
+        exportIdx = firstInfixIndex "export PATH" clientPathZshEntry.text;
+      in
+      pathLine == "path=(/run/system-manager/sw/bin \${path:#/run/system-manager/sw/bin})"
+      && exportIdx != null
+      && firstInfixIndex "path=(" clientPathZshEntry.text < exportIdx
+    ) "text=${clientPathZshEntry.text}")
+
+    (check "client-path/fish-uses-fish-add-path-move-prepend"
+      (lib.hasInfix "fish_add_path --path --move --prepend /run/system-manager/sw/bin" clientPathFishEntry.text)
+      "text=${clientPathFishEntry.text}"
+    )
+
+    (check "client-path/zsh-toggle-omits-only-zsh" (
+      !(clientPathNoZsh.environment.etc ? "zsh/zshenv")
+      && clientPathNoZsh.environment.etc ? "fish/conf.d/10-system-manager-path.fish"
+    ) "got etc=${builtins.toJSON (builtins.attrNames clientPathNoZsh.environment.etc)}")
+
+    (check "client-path/fish-toggle-omits-only-fish" (
+      clientPathNoFish.environment.etc ? "zsh/zshenv"
+      && !(clientPathNoFish.environment.etc ? "fish/conf.d/10-system-manager-path.fish")
+    ) "got etc=${builtins.toJSON (builtins.attrNames clientPathNoFish.environment.etc)}")
+
+    (check "client-path/custom-bin-dir-and-drop-in-name-propagate" (
+      let
+        etc = clientPathCustom.environment.etc;
+      in
+      etc ? "zsh/zshenv"
+      && etc ? "fish/conf.d/80-example-path.fish"
+      && !(etc ? "fish/conf.d/10-system-manager-path.fish")
+      && lib.hasInfix "/opt/example/bin" etc."zsh/zshenv".text
+      &&
+        lib.hasInfix "fish_add_path --path --move --prepend /opt/example/bin"
+          etc."fish/conf.d/80-example-path.fish".text
+      && !(lib.hasInfix "/run/system-manager/sw/bin" etc."zsh/zshenv".text)
+    ) "got etc=${builtins.toJSON (builtins.attrNames clientPathCustom.environment.etc)}")
+  ];
+
   results =
     packagesChecks
     ++ packagesAuditChecks
@@ -4226,6 +4331,7 @@ let
     ++ homeDevChecks
     ++ safetyUpgradeChecks
     ++ makepkgCargoChecks
+    ++ clientPathChecks
     ++ etcSourceClassChecks;
 
   failed = builtins.filter (r: !r.ok) results;

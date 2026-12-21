@@ -15,7 +15,7 @@ as described below.
 | Output | Names | Purpose |
 |---|---|---|
 | `lib` | `makepkgCargoEnv` | Pure helper deriving `CARGO_TARGET_<TRIPLE>_LINKER` exports from Cargo TOML configs and triple lists. |
-| `systemManagerModules` | `gshadow-sync`, `device-gids`, `packages`, `packages-audit`, `safety-upgrade`, `base-packages`, `foreign-service`, `logrotate`, `pacman-cache`, `pacman-repos`, `makepkg-cargo`, `gcroot-guard`, `desktop-backend`, `audio-backend`, `shelly`, `cachyos-tools`, `cachyos-settings` | Modules for a `system-manager` configuration. |
+| `systemManagerModules` | `gshadow-sync`, `device-gids`, `packages`, `packages-audit`, `safety-upgrade`, `base-packages`, `foreign-service`, `logrotate`, `pacman-cache`, `pacman-repos`, `makepkg-cargo`, `client-path`, `gcroot-guard`, `desktop-backend`, `audio-backend`, `shelly`, `cachyos-tools`, `cachyos-settings` | Modules for a `system-manager` configuration. |
 | `nixosModules` | `gshadow-sync`, `device-gids`, `default` (`gshadow-sync`) | The same modules for NixOS, where the underlying mechanisms are identical. |
 | `homeManagerModules` | `shell`, `dev`, `desktop`, `audio` | Modules for a Home Manager configuration. |
 | `packages.x86_64-linux.pacutils-build` | `pkgs/pacutils/` | The build of the pacutils repair package for CachyOS Pacman 7.1 in an isolated Arch container through a BuildKit daemon you provide; see [`pkgs/pacutils/README.md`](pkgs/pacutils/README.md). |
@@ -337,6 +337,26 @@ precedence rather than wrapping `makepkg` or `cargo`. Backed by
 | `nixarch.makepkgCargo.triples` | list of string | `[]` | Explicit target triples pinned in addition to any discovered from `cargoConfigFile`. |
 | `nixarch.makepkgCargo.linker` | string | `"cc"` | Linker command exported for each resolved `CARGO_TARGET_<TRIPLE>_LINKER` variable. |
 
+### `nixarch.clientPath`
+
+Puts the system-manager bin directory ahead of `/usr/bin` for ordinary
+(non-login) zsh and fish shells, using the distros' own drop-in points: zsh
+reads `/etc/zsh/zshenv` on every invocation and fish reads
+`/etc/fish/conf.d/*.fish`. Login shells are already covered by
+`/etc/profile.d`. The zsh file dedupes the directory out of `PATH` before
+prepending it, so a login shell that already carries it does not end up with
+two copies; the fish drop-in uses `fish_add_path --path --move --prepend`, which
+promotes an existing late entry instead of duplicating it and never writes a
+universal variable.
+
+| Option | Type | Default | Purpose |
+|---|---|---|---|
+| `nixarch.clientPath.enable` | bool | `false` | Render the shell drop-ins. |
+| `nixarch.clientPath.binDir` | string | `"/run/system-manager/sw/bin"` | Directory placed at the front of `PATH`. |
+| `nixarch.clientPath.zsh.enable` | bool | `true` | Render `/etc/zsh/zshenv` (`replaceExisting = true`). |
+| `nixarch.clientPath.fish.enable` | bool | `true` | Render the fish drop-in. |
+| `nixarch.clientPath.fish.dropInName` | string | `"10-system-manager-path.fish"` | Drop-in filename under `/etc/fish/conf.d/`. |
+
 ### `nixarch.home.shell`
 
 | Option | Type | Default | Purpose |
@@ -422,6 +442,7 @@ against a live machine.
 | `home-shell` | Off by default; enabling turns on `programs.{fish,starship,zoxide,fzf}` at `mkDefault`, and consumer overrides win without conflict. |
 | `home-dev` | Off by default; enabling turns on `programs.git` defaults and `programs.direnv` + `nix-direnv` at `mkDefault`, keeps `userName`/`userEmail` unset until supplied, and lets consumer overrides win. |
 | `makepkg-cargo` | Disabled renders no `/etc` entries; enabled without triples or file fails an assertion; `lib.makepkgCargoEnv` keeps plain `[target.<triple>]` entries defining `linker`, ignores `cfg(...)` and linker-less tables, and shell-escapes non-simple linker strings; enabled module writes `/etc/makepkg.conf.d/<dropInName>` with `replaceExisting = true` and honours custom `dropInName`/`linker`. |
+| `client-path` | Disabled renders no `/etc` entries; defaults render `/etc/zsh/zshenv` and the fish drop-in with `replaceExisting = true`, both referencing the default `binDir`; the zsh text dedupes before prepending and exports `PATH` after; each shell toggle omits only its own file; a custom `binDir`/`fish.dropInName` propagates. |
 | `etc-source` | No module renders an `environment.etc` entry whose `source` is a string outside the Nix store, with a positive control proving the sweep is not vacuous. |
 | `safety-upgrade` | Disabled renders nothing; enabled renders the oneshot service and persistent timer; the default `aurUser = null` omits the AUR step while `nixarch.safetyUpgrade.aurUser = "builder"` renders `runuser -u builder -- paru -Sua --noconfirm`; composed with `packages`, the inherited `--assume-installed` occurs exactly twice (pacman and AUR); the script snapshots ZFS before `pacman -Syu`, never runs a bare `pacman -Sy`, honours the pacman lock, derives the last full upgrade from completed log transactions, writes textfile metrics atomically, and `textfileDir = null` disables metrics. |
 

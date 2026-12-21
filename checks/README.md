@@ -235,6 +235,13 @@ consumed by `home/shell.nix` and `home/dev.nix`.
   special characters; enabled module with `cargoConfigFile` plus an explicit `triples` entry writes
   `/etc/makepkg.conf.d/90-nixarch-cargo.conf` (`replaceExisting = true`) exporting both variables,
   and custom `dropInName`/`linker` are honoured.
+- **`client-path`** — disabled renders no `environment.etc` entries; the defaults render
+  both `/etc/zsh/zshenv` and `/etc/fish/conf.d/10-system-manager-path.fish` with
+  `replaceExisting = true` and the default bin directory in each; the zsh text filters the
+  directory out of `path` before prepending it and exports `PATH` afterwards (by offset);
+  the fish text uses `fish_add_path --path --move --prepend`; turning off either shell
+  omits only its own file; a custom `binDir` and `fish.dropInName` reach both rendered files.
+  All evaluated configs are also swept by `etc-source` (`liveSourceOffenders`).
 - **`etc-source`** — the defect class above, guarded across every module rather than only the one
   that got it wrong. An `environment.etc` entry whose `source` is a plain absolute-path **string**
   pointing outside the store is an artefact built from live system state that nothing validates:
@@ -255,7 +262,7 @@ defaults with `--arg nixdesktop <path>` or `--arg nixaudio <path>` when either l
 
 ```console
 $ nix eval --raw .#checks.x86_64-linux.eval-checks.passedCount
-219
+226
 $ nix-instantiate --eval --strict -A eval-checks.passedCount checks
 ```
 
