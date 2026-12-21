@@ -7,14 +7,15 @@ need, a Home Manager module class for the user layer, and a NixOS class for the
 two modules that carry over unchanged. It does not replace the distribution: the
 running system remains Arch/CachyOS, and pacman remains the package manager.
 
-The flake is an early scaffold (`pre-alpha`). Its exported `lib` attribute is
-currently empty; modules are exported individually as described below.
+The flake is an early scaffold (`pre-alpha`). Modules and helpers are exported
+as described below.
 
 ## Flake outputs
 
 | Output | Names | Purpose |
 |---|---|---|
-| `systemManagerModules` | `gshadow-sync`, `device-gids`, `packages`, `packages-audit`, `safety-upgrade`, `base-packages`, `foreign-service`, `logrotate`, `pacman-cache`, `pacman-repos`, `gcroot-guard`, `desktop-backend`, `audio-backend`, `shelly`, `cachyos-tools`, `cachyos-settings` | Modules for a `system-manager` configuration. |
+| `lib` | `makepkgCargoEnv` | Pure helper deriving `CARGO_TARGET_<TRIPLE>_LINKER` exports from Cargo TOML configs and triple lists. |
+| `systemManagerModules` | `gshadow-sync`, `device-gids`, `packages`, `packages-audit`, `safety-upgrade`, `base-packages`, `foreign-service`, `logrotate`, `pacman-cache`, `pacman-repos`, `makepkg-cargo`, `gcroot-guard`, `desktop-backend`, `audio-backend`, `shelly`, `cachyos-tools`, `cachyos-settings` | Modules for a `system-manager` configuration. |
 | `nixosModules` | `gshadow-sync`, `device-gids`, `default` (`gshadow-sync`) | The same modules for NixOS, where the underlying mechanisms are identical. |
 | `homeManagerModules` | `shell`, `dev`, `desktop`, `audio` | Modules for a Home Manager configuration. |
 | `packages.x86_64-linux.pacutils-build` | `pkgs/pacutils/` | The build of the pacutils repair package for CachyOS Pacman 7.1 in an isolated Arch container through a BuildKit daemon you provide; see [`pkgs/pacutils/README.md`](pkgs/pacutils/README.md). |
@@ -316,6 +317,23 @@ before `nixarch-packages-reconcile.service`.
 | `nixarch.pacmanRepos.repos.<name>.keyServiceName` | string | `"${name}-key"` | Systemd unit name (without `.service`) for the key import/local-sign unit. |
 | `nixarch.pacmanRepos.repos.<name>.dbServiceName` | string | `"${name}-db"` | Systemd unit name (without `.service`) for the database bootstrap unit. |
 
+### `nixarch.makepkgCargo`
+
+Isolates `makepkg` Cargo builds from user or project Cargo config linker
+overrides (`[target.<triple>] linker = ...`) by writing an
+`/etc/makepkg.conf.d/*.conf` drop-in that exports
+`CARGO_TARGET_<TRIPLE>_LINKER=<linker>`, using Cargo's environment variable
+precedence rather than wrapping `makepkg` or `cargo`. Backed by
+`lib.makepkgCargoEnv { cargoConfigFile ? null, extraTriples ? [], linker ? "cc" }`.
+
+| Option | Type | Default | Purpose |
+|---|---|---|---|
+| `nixarch.makepkgCargo.enable` | bool | `false` | Write the `/etc/makepkg.conf.d/<dropInName>` drop-in (asserts at least one resolved triple). |
+| `nixarch.makepkgCargo.dropInName` | string | `"90-nixarch-cargo.conf"` | Drop-in filename under `/etc/makepkg.conf.d/`. |
+| `nixarch.makepkgCargo.cargoConfigFile` | null or path | `null` | Optional Cargo TOML config whose plain `[target.<triple>]` tables defining `linker` are exported (`cfg(...)` and linker-less tables are ignored). |
+| `nixarch.makepkgCargo.triples` | list of string | `[]` | Explicit target triples pinned in addition to any discovered from `cargoConfigFile`. |
+| `nixarch.makepkgCargo.linker` | string | `"cc"` | Linker command exported for each resolved `CARGO_TARGET_<TRIPLE>_LINKER` variable. |
+
 ### `nixarch.home.shell`
 
 | Option | Type | Default | Purpose |
@@ -400,6 +418,7 @@ against a live machine.
 | `foreign-service` | Empty `foreignServices` is inert; string and path `configFiles` render with `replaceExisting = true`; the reapply oneshot sets `wantedBy`, `Type`, `RemainAfterExit`, host `PATH`, and `restartTriggers` tracking `environment.etc.<dest>.source`; `restartUnits`, `reapply`, and the empty-actions warning branch render as declared. |
 | `home-shell` | Off by default; enabling turns on `programs.{fish,starship,zoxide,fzf}` at `mkDefault`, and consumer overrides win without conflict. |
 | `home-dev` | Off by default; enabling turns on `programs.git` defaults and `programs.direnv` + `nix-direnv` at `mkDefault`, keeps `userName`/`userEmail` unset until supplied, and lets consumer overrides win. |
+| `makepkg-cargo` | Disabled renders no `/etc` entries; enabled without triples or file fails an assertion; `lib.makepkgCargoEnv` keeps plain `[target.<triple>]` entries defining `linker`, ignores `cfg(...)` and linker-less tables, and shell-escapes non-simple linker strings; enabled module writes `/etc/makepkg.conf.d/<dropInName>` with `replaceExisting = true` and honours custom `dropInName`/`linker`. |
 | `etc-source` | No module renders an `environment.etc` entry whose `source` is a string outside the Nix store, with a positive control proving the sweep is not vacuous. |
 | `safety-upgrade` | Disabled renders nothing; enabled renders the oneshot service and persistent timer; the default `aurUser = null` omits the AUR step while `nixarch.safetyUpgrade.aurUser = "builder"` renders `runuser -u builder -- paru -Sua --noconfirm`; composed with `packages`, the inherited `--assume-installed` occurs exactly twice (pacman and AUR); the script snapshots ZFS before `pacman -Syu`, never runs a bare `pacman -Sy`, honours the pacman lock, derives the last full upgrade from completed log transactions, writes textfile metrics atomically, and `textfileDir = null` disables metrics. |
 
@@ -431,7 +450,7 @@ CI runs through the pinned `ccid` runner: `.forgejo/workflows/ci.yml` hands its
 | `flake.nix` | Flake entry point; exports module classes, checks and formatter. |
 | `modules/` | `system-manager` and NixOS modules. |
 | `home/` | Home Manager modules. |
-| `lib/` | Pure resolution tables for desktop and audio roles, and the host PATH helper. |
+| `lib/` | Pure resolution tables for desktop and audio roles, the Cargo linker env helper, and the host PATH helper. |
 | `checks/` | Evaluation-time regression suite. |
 | `pkgs/pacutils/` | The pacutils repair package for CachyOS Pacman 7.1: PKGBUILD, patches, builder Dockerfile, sandbox test and `build.sh`. |
 | `examples/` | Minimal annotated system-manager and Home Manager configurations. |

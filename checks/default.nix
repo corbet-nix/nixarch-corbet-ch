@@ -3326,6 +3326,10 @@ let
     pacmanReposUnsigned
     pacmanReposNoManageConf
     pacmanReposCustomBase
+    makepkgCargoDisabled
+    makepkgCargoEmpty
+    makepkgCargoEnabled
+    makepkgCargoCustom
     foreignServiceEtc
   ];
 
@@ -3996,6 +4000,118 @@ let
     )
   ];
 
+  # ═══════════════════════════════════════════════════════════════════════════════════════════
+  # makepkg-cargo (lib/makepkg-cargo-env.nix, modules/makepkg-cargo.nix)
+  # ═══════════════════════════════════════════════════════════════════════════════════════════
+
+  makepkgCargoEnv = import ../lib/makepkg-cargo-env.nix { inherit lib; };
+
+  makepkgCargoFixture = builtins.toFile "makepkg-cargo-fixture.toml" ''
+    [target.x86_64-unknown-linux-gnu]
+    linker = "custom-ld"
+
+    [target.'cfg(target_os = "linux")']
+    linker = "custom-ld"
+
+    [target.aarch64-unknown-linux-gnu]
+    rustflags = ["-C", "opt-level=2"]
+  '';
+
+  makepkgCargoHelperResult = makepkgCargoEnv {
+    cargoConfigFile = makepkgCargoFixture;
+  };
+
+  makepkgCargoHelperEscaped = makepkgCargoEnv {
+    extraTriples = [ "riscv64gc-unknown-linux-gnu" ];
+    linker = "/opt/my linker/cc";
+  };
+
+  evalMakepkgCargo =
+    extraConfig:
+    evalMod [
+      ../modules/makepkg-cargo.nix
+      extraConfig
+    ];
+
+  makepkgCargoDisabled = evalMakepkgCargo { };
+  makepkgCargoEmpty = evalMakepkgCargo { nixarch.makepkgCargo.enable = true; };
+  makepkgCargoEnabled = evalMakepkgCargo {
+    nixarch.makepkgCargo = {
+      enable = true;
+      cargoConfigFile = makepkgCargoFixture;
+      triples = [ "aarch64-unknown-linux-gnu" ];
+    };
+  };
+  makepkgCargoCustom = evalMakepkgCargo {
+    nixarch.makepkgCargo = {
+      enable = true;
+      dropInName = "80-custom-cargo.conf";
+      triples = [ "x86_64-unknown-linux-gnu" ];
+      linker = "/usr/bin/clang";
+    };
+  };
+
+  makepkgCargoChecks = [
+    (check "makepkg-cargo/disabled-renders-nothing" (
+      !makepkgCargoDisabled.nixarch.makepkgCargo.enable
+      && makepkgCargoDisabled.environment.etc == { }
+      && makepkgCargoDisabled.assertions == [ ]
+    ) "got etc=${builtins.toJSON (builtins.attrNames makepkgCargoDisabled.environment.etc)}")
+
+    (check "makepkg-cargo/enabled-without-triples-or-file-fails-assertion"
+      (lib.any (a: !a.assertion) makepkgCargoEmpty.assertions)
+      "assertions: ${builtins.toJSON (map (a: a.assertion) makepkgCargoEmpty.assertions)}"
+    )
+
+    (check "makepkg-cargo/helper-extracts-only-plain-triples-with-linker" (
+      makepkgCargoHelperResult.triples == [ "x86_64-unknown-linux-gnu" ]
+      && makepkgCargoHelperResult.names == [ "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER" ]
+      && makepkgCargoHelperResult.exportLines == "export CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=cc"
+    ) "got: ${builtins.toJSON makepkgCargoHelperResult}")
+
+    (check "makepkg-cargo/helper-escapes-shell-special-linker" (
+      makepkgCargoHelperEscaped.triples == [ "riscv64gc-unknown-linux-gnu" ]
+      && makepkgCargoHelperEscaped.names == [ "CARGO_TARGET_RISCV64GC_UNKNOWN_LINUX_GNU_LINKER" ]
+      &&
+        makepkgCargoHelperEscaped.exportLines
+        == "export CARGO_TARGET_RISCV64GC_UNKNOWN_LINUX_GNU_LINKER='/opt/my linker/cc'"
+    ) "got: ${builtins.toJSON makepkgCargoHelperEscaped}")
+
+    (check "makepkg-cargo/enabled-with-file-and-triple-writes-dropin"
+      (
+        let
+          dropIn = "makepkg.conf.d/90-nixarch-cargo.conf";
+          entry = makepkgCargoEnabled.environment.etc.${dropIn} or { };
+          text = entry.text or "";
+        in
+        makepkgCargoEnabled.assertions != [ ]
+        && lib.all (a: a.assertion) makepkgCargoEnabled.assertions
+        && makepkgCargoEnabled.environment.etc ? ${dropIn}
+        && (entry.replaceExisting or false) == true
+        && lib.hasPrefix "#!/hint/bash\n# shellcheck disable=2034\n" text
+        && lib.hasInfix "export CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=cc\n" text
+        && lib.hasInfix "export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=cc\n" text
+      )
+      "got: ${
+        builtins.toJSON (makepkgCargoEnabled.environment.etc."makepkg.conf.d/90-nixarch-cargo.conf" or null)
+      }"
+    )
+
+    (check "makepkg-cargo/custom-dropin-name-and-linker-honoured" (
+      let
+        dropIn = "makepkg.conf.d/80-custom-cargo.conf";
+        entry = makepkgCargoCustom.environment.etc.${dropIn} or { };
+        text = entry.text or "";
+      in
+      makepkgCargoCustom.assertions != [ ]
+      && lib.all (a: a.assertion) makepkgCargoCustom.assertions
+      && makepkgCargoCustom.environment.etc ? ${dropIn}
+      && !(makepkgCargoCustom.environment.etc ? "makepkg.conf.d/90-nixarch-cargo.conf")
+      && (entry.replaceExisting or false) == true
+      && lib.hasInfix "export CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=/usr/bin/clang\n" text
+    ) "got: ${builtins.toJSON makepkgCargoCustom.environment.etc}")
+  ];
+
   results =
     packagesChecks
     ++ packagesAuditChecks
@@ -4016,6 +4132,7 @@ let
     ++ homeShellChecks
     ++ homeDevChecks
     ++ safetyUpgradeChecks
+    ++ makepkgCargoChecks
     ++ etcSourceClassChecks;
 
   failed = builtins.filter (r: !r.ok) results;

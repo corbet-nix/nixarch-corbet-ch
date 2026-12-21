@@ -224,6 +224,13 @@ consumed by `home/shell.nix` and `home/dev.nix`.
   upgrade, the completed-transaction log derivation, the too-young result keeping, atomic
   textfile writes, default and custom metric names, `textfileDir = null` disabling metrics,
   and `gnused` on the script PATH.
+- **`makepkg-cargo`** — disabled renders no `environment.etc` entries; enabled with neither
+  `cargoConfigFile` nor `triples` fails an assertion; `lib.makepkgCargoEnv` tested directly on a
+  TOML fixture keeps plain `[target.<triple>]` tables defining `linker`, ignores `cfg(...)` and
+  linker-less tables, produces `triples`/`names`/`exportLines`, and shell-escapes linkers with
+  special characters; enabled module with `cargoConfigFile` plus an explicit `triples` entry writes
+  `/etc/makepkg.conf.d/90-nixarch-cargo.conf` (`replaceExisting = true`) exporting both variables,
+  and custom `dropInName`/`linker` are honoured.
 - **`etc-source`** — the defect class above, guarded across every module rather than only the one
   that got it wrong. An `environment.etc` entry whose `source` is a plain absolute-path **string**
   pointing outside the store is an artefact built from live system state that nothing validates:
@@ -244,7 +251,7 @@ defaults with `--arg nixdesktop <path>` or `--arg nixaudio <path>` when either l
 
 ```console
 $ nix eval --raw .#checks.x86_64-linux.eval-checks.passedCount
-208
+214
 $ nix-instantiate --eval --strict -A eval-checks.passedCount checks
 ```
 
@@ -252,7 +259,7 @@ A failing check throws before that derivation attribute even exists, with every 
 name and a `got: ...` detail — not just the first one:
 
 ```
-error: nixarch eval-checks FAILED (1/208):
+error: nixarch eval-checks FAILED (1/214):
   - packages/prune-undeclared-defaults-off: got: true
 ```
 

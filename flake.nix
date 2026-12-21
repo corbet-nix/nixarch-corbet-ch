@@ -34,9 +34,11 @@
       ];
     in
     {
+      lib = {
+        makepkgCargoEnv = import ./lib/makepkg-cargo-env.nix { inherit (nixpkgs) lib; };
+      };
       # Modules land here as they are generalized out of private configuration into a reusable,
       # public shape; see README.md for the roadmap and current module list.
-      lib = { };
       systemManagerModules = {
         gshadow-sync = ./modules/gshadow-sync.nix;
         # `probeFact` closed over here, before the module system ever sees the result -- see the
@@ -112,6 +114,10 @@
         # with key import/local-signing and isolated single-repository database bootstrap
         # units. See modules/pacman-repos.nix.
         pacman-repos = ./modules/pacman-repos.nix;
+
+        # Isolates makepkg Cargo builds from user Cargo config linker overrides via an
+        # /etc/makepkg.conf.d/*.conf drop-in. See modules/makepkg-cargo.nix.
+        makepkg-cargo = ./modules/makepkg-cargo.nix;
       };
       nixosModules = {
         # NixOS realises users with the same userborn as system-manager and
