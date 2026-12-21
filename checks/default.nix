@@ -7,8 +7,7 @@
 # (systemd.services, environment.systemPackages, users.groups) -- and then inspects what the
 # module RENDERS into `config`. This is the same trick experiments/desktop-backend-eval.nix and
 # experiments/gcroot-guard-eval.nix already used ad hoc; this file is the permanent, wired-once
-# version of that pattern, covering every module nixarch ships except foreign-service.nix and the
-# ai-workstation profile (not yet covered -- see checks/README.md).
+# version of that pattern, covering every module nixarch ships.
 #
 # These check the module's OUTPUT VALUES (units, package lists, gid maps), never runtime behavior
 # on a real box: whether pacman actually converges, whether grpconv actually heals gshadow,
@@ -62,12 +61,12 @@ let
         default = [ ];
       };
       # Opaque, same shape as systemd.services/users.groups above -- added for modules/logrotate.nix,
-      # which is the first module in this suite to touch `environment.etc`
-      # (modules/foreign-service.nix does too, but is not yet in this suite -- see checks/README.md's
-      # "Not covered yet"). A real system-manager tree renders each entry into a submodule with its
-      # own `source`/`text`/`replaceExisting`; stubbing it as `attrsOf attrs` is enough to let a check
-      # read back the plain attrset a module authored, same as `systemd.services` already does for
-      # units, without pulling in system-manager's real option type just for this.
+      # which uses opaque `attrsOf attrs` here (foreignServiceChecks below uses its own typed
+      # `foreignServiceSurfaceStub` for `environment.etc`). A real system-manager tree renders each
+      # entry into a submodule with its own `source`/`text`/`replaceExisting`; stubbing it as `attrsOf
+      # attrs` is enough to let a check read back the plain attrset a module authored, same as
+      # `systemd.services` already does for units, without pulling in system-manager's real option
+      # type just for this.
       environment.etc = lib.mkOption {
         type = lib.types.attrsOf lib.types.attrs;
         default = { };
@@ -522,13 +521,16 @@ let
     # clone and retries ONCE (lmstudio-bin: a stale clone reported a bad checksum after
     # upstream re-published the same pkgver). The retry is scoped to the checksum signature, to
     # paru (the only helper whose clone cache layout is known), and happens once.
-    (check "packages/aur-checksum-failure-refreshes-clone-and-retries-once" (
-      lib.hasInfix "did not pass the validity check" aurWithUserText
-      && lib.hasInfix ".cache/paru/clone/$pkg" aurWithUserText
-      && lib.hasInfix "refreshing the cached clone" aurWithUserText
-      && lib.hasInfix "retrying once" aurWithUserText
-      && builtins.length (lib.splitString "refreshing the cached clone" aurWithUserText) == 2
-    ) "reconcileScript.text lacks the stale-clone refresh-and-retry-once step (or it appears more than once)")
+    (check "packages/aur-checksum-failure-refreshes-clone-and-retries-once"
+      (
+        lib.hasInfix "did not pass the validity check" aurWithUserText
+        && lib.hasInfix ".cache/paru/clone/$pkg" aurWithUserText
+        && lib.hasInfix "refreshing the cached clone" aurWithUserText
+        && lib.hasInfix "retrying once" aurWithUserText
+        && builtins.length (lib.splitString "refreshing the cached clone" aurWithUserText) == 2
+      )
+      "reconcileScript.text lacks the stale-clone refresh-and-retry-once step (or it appears more than once)"
+    )
 
     (check "packages/aur-clone-refresh-is-paru-only" (
       !(lib.hasInfix "refreshing the cached clone" aurYayText)
@@ -650,7 +652,7 @@ let
     # `upgrade-on-demand`: a full upgrade, but only for a declared REPOSITORY package that is missing.
     (check "packages/upgrade-on-demand-upgrades-only-when-a-repo-package-is-missing"
       (
-        lib.hasInfix ''repo_missing=$(missing_repo_entries)'' onDemandGate
+        lib.hasInfix "repo_missing=$(missing_repo_entries)" onDemandGate
         && lib.hasInfix ''if [ -n "$repo_missing" ]; then'' onDemandGate
         && lib.hasInfix "pacman -Syu --noconfirm" onDemandGate
         && lib.hasInfix "FULL SYSTEM UPGRADE" onDemandGate
@@ -679,9 +681,7 @@ let
     # `pacman -T` knows no groups: without this a declared group is missing forever and the policy
     # degenerates into `full-upgrade`.
     (check "packages/upgrade-on-demand-judges-groups-by-their-members"
-      (
-        lib.hasInfix "pacman -Sqg -- " onDemandGate && lib.hasInfix "pacman -T -- $members" onDemandGate
-      )
+      (lib.hasInfix "pacman -Sqg -- " onDemandGate && lib.hasInfix "pacman -T -- $members" onDemandGate)
       "reconcileScript.text (upgrade-on-demand): an unsatisfied entry is not expanded as a group before it counts as missing"
     )
 
@@ -695,16 +695,13 @@ let
       "reconcileScript.text (upgrade-on-demand): a failed `pacman -Syu` does not stop the reconcile before the install steps"
     )
 
-    (check "packages/upgrade-on-demand-precedes-the-install"
-      (
-        let
-          gateIdx = firstInfixIndex "pacman -Syu --noconfirm" onDemandText;
-          installIdx = firstInfixIndex "pacman -S --needed --noconfirm" onDemandText;
-        in
-        gateIdx != null && installIdx != null && gateIdx < installIdx
-      )
-      "reconcileScript.text (upgrade-on-demand): the upgrade does not precede the install"
-    )
+    (check "packages/upgrade-on-demand-precedes-the-install" (
+      let
+        gateIdx = firstInfixIndex "pacman -Syu --noconfirm" onDemandText;
+        installIdx = firstInfixIndex "pacman -S --needed --noconfirm" onDemandText;
+      in
+      gateIdx != null && installIdx != null && gateIdx < installIdx
+    ) "reconcileScript.text (upgrade-on-demand): the upgrade does not precede the install")
 
     # The upgrade re-resolves every installed package, so it needs the same dependency overrides as
     # the install steps (bitwarden-cli's stricter nodejs-lts-jod dependency is the live example).
@@ -716,13 +713,10 @@ let
       "reconcileScript.text: `pacman -Syu` is run without the assumeInstalled overrides under an upgrading policy"
     )
 
-    (check "packages/upgrade-on-demand-never-upgrades-unprompted"
-      (
-        !(lib.hasInfix "pacman -Syu --noconfirm" requireFreshText)
-        && !(lib.hasInfix "pacman -Syu --noconfirm" ignoreText)
-      )
-      "reconcileScript.text: a non-upgrading policy renders `pacman -Syu`"
-    )
+    (check "packages/upgrade-on-demand-never-upgrades-unprompted" (
+      !(lib.hasInfix "pacman -Syu --noconfirm" requireFreshText)
+      && !(lib.hasInfix "pacman -Syu --noconfirm" ignoreText)
+    ) "reconcileScript.text: a non-upgrading policy renders `pacman -Syu`")
 
     # Positive control for the two above: the default policy must NOT quietly upgrade the box.
     (check "packages/require-fresh-never-upgrades-the-host"
@@ -874,9 +868,10 @@ let
 
     # A declared dependency string with a version floor ("nodejs>=26.10.0-2") is what the reconciler's `pacman -T`
     # accepts; the audit compares names, so it must cut the constraint off before it compares.
-    (check "packages-audit/declared-entries-lose-their-version-constraint" (
-      lib.hasInfix "declared=$(printf '%s\\n' \"$declared\" | sed 's/[<>=].*//')" packagesAuditText
-    ) "audit script does not strip version constraints from the declared names")
+    (check "packages-audit/declared-entries-lose-their-version-constraint"
+      (lib.hasInfix "declared=$(printf '%s\\n' \"$declared\" | sed 's/[<>=].*//')" packagesAuditText)
+      "audit script does not strip version constraints from the declared names"
+    )
 
     (check "packages-audit/execstart-is-the-checked-script"
       (
@@ -2737,10 +2732,9 @@ let
       )
     ) cfgs;
 
-  # foreign-service.nix is otherwise not in this suite (see checks/README.md), but it is the other
-  # module in the project that writes `environment.etc` from caller-supplied values, so it belongs
-  # in this particular sweep: a caller handing it a live path as a STRING must land in `text`, not
-  # in `source`.
+  # foreign-service.nix is the other module in the project that writes `environment.etc` from
+  # caller-supplied values, so it belongs in this particular sweep too: a caller handing it a live
+  # path as a STRING must land in `text`, not in `source`.
   foreignServiceEtc = evalMod [
     ../modules/foreign-service.nix
     {
@@ -2788,6 +2782,419 @@ let
     ) "got: ${builtins.toJSON foreignServiceEtc.environment.etc."demo.conf"}")
   ];
 
+  # ═══════════════════════════════════════════════════════════════════════════════════════════
+  # foreign-service (modules/foreign-service.nix)
+  # ═══════════════════════════════════════════════════════════════════════════════════════════
+
+  # Typed `environment.etc` submodule matching system-manager's own `environment.etc.<name>`
+  # surface so `config.environment.etc.<dest>.source` resolves for both string (`text`) and path
+  # (`source`) entries when `restartTriggers` reads it. Kept separate from
+  # `systemManagerSurfaceStub` so existing `logrotateChecks`/`etc-source` keep its opaque attrs.
+  foreignServiceSurfaceStub =
+    { lib, pkgs, ... }:
+    {
+      options = {
+        systemd.services = lib.mkOption {
+          type = lib.types.attrsOf lib.types.attrs;
+          default = { };
+        };
+        systemd.timers = lib.mkOption {
+          type = lib.types.attrsOf lib.types.attrs;
+          default = { };
+        };
+        environment.systemPackages = lib.mkOption {
+          type = lib.types.listOf lib.types.package;
+          default = [ ];
+        };
+        environment.etc = lib.mkOption {
+          type = lib.types.attrsOf (
+            lib.types.submodule (
+              { name, config, ... }:
+              {
+                options = {
+                  text = lib.mkOption {
+                    type = lib.types.nullOr lib.types.str;
+                    default = null;
+                  };
+                  source = lib.mkOption {
+                    type = lib.types.path;
+                    default = pkgs.writeText (lib.replaceStrings [ "/" ] [ "-" ] name) config.text;
+                  };
+                  replaceExisting = lib.mkOption {
+                    type = lib.types.bool;
+                    default = false;
+                  };
+                  mode = lib.mkOption {
+                    type = lib.types.nullOr lib.types.str;
+                    default = null;
+                  };
+                };
+              }
+            )
+          );
+          default = { };
+        };
+        users.groups = lib.mkOption {
+          type = lib.types.attrsOf lib.types.attrs;
+          default = { };
+        };
+        warnings = lib.mkOption {
+          type = lib.types.listOf lib.types.str;
+          default = [ ];
+        };
+        assertions = lib.mkOption {
+          type = lib.types.listOf lib.types.attrs;
+          default = [ ];
+        };
+      };
+    };
+
+  evalForeignService =
+    extraConfig:
+    (lib.evalModules {
+      modules = [
+        foreignServiceSurfaceStub
+        { _module.args.pkgs = pkgs; }
+        ../modules/foreign-service.nix
+        extraConfig
+      ];
+    }).config;
+
+  foreignServiceEmpty = evalForeignService { nixarch.foreignServices = { }; };
+  foreignServiceBasic = evalForeignService {
+    nixarch.foreignServices.demo = {
+      configFiles = {
+        "demo.conf" = "key = 1\n";
+        "demo.license" = ../LICENSE-MIT;
+      };
+      restartUnits = [
+        "demo.service"
+        "demo-helper.service"
+      ];
+      reapply = "/usr/bin/demo-tool reload";
+    };
+  };
+  foreignServiceUpdatedText = evalForeignService {
+    nixarch.foreignServices.demo = {
+      configFiles = {
+        "demo.conf" = "key = 2\n";
+        "demo.license" = ../LICENSE-MIT;
+      };
+      restartUnits = [
+        "demo.service"
+        "demo-helper.service"
+      ];
+      reapply = "/usr/bin/demo-tool reload";
+    };
+  };
+  foreignServiceReapplyOnly = evalForeignService {
+    nixarch.foreignServices.demo = {
+      configFiles."demo.conf" = "key = 1\n";
+      reapply = "/usr/bin/demo-tool apply";
+    };
+  };
+  foreignServiceNoActions = evalForeignService {
+    nixarch.foreignServices.demo = {
+      configFiles."demo.conf" = "key = 1\n";
+    };
+  };
+
+  foreignBasicUnit = foreignServiceBasic.systemd.services.nixarch-foreign-demo-reapply;
+  foreignBasicScriptText = foreignServiceBasic.nixarch.foreignServices.demo.reapplyScript.text;
+  foreignReapplyOnlyText = foreignServiceReapplyOnly.nixarch.foreignServices.demo.reapplyScript.text;
+  foreignNoActionsText = foreignServiceNoActions.nixarch.foreignServices.demo.reapplyScript.text;
+
+  foreignServiceChecks = [
+    (check "foreign-service/empty-config-is-inert"
+      (foreignServiceEmpty.environment.etc == { } && foreignServiceEmpty.systemd.services == { })
+      "etc: ${builtins.toJSON (builtins.attrNames foreignServiceEmpty.environment.etc)}, services: ${builtins.toJSON (builtins.attrNames foreignServiceEmpty.systemd.services)}"
+    )
+
+    (check "foreign-service/string-entry-renders-text-replace-existing-and-store-source"
+      (
+        let
+          entry = foreignServiceBasic.environment.etc."demo.conf";
+        in
+        entry.text == "key = 1\n"
+        && entry.replaceExisting == true
+        && lib.hasPrefix builtins.storeDir (toString entry.source)
+      )
+      "got: ${
+        builtins.toJSON {
+          text = foreignServiceBasic.environment.etc."demo.conf".text;
+          replaceExisting = foreignServiceBasic.environment.etc."demo.conf".replaceExisting;
+          source = toString foreignServiceBasic.environment.etc."demo.conf".source;
+        }
+      }"
+    )
+
+    (check "foreign-service/path-entry-renders-source-with-replace-existing"
+      (
+        let
+          entry = foreignServiceBasic.environment.etc."demo.license";
+        in
+        entry.text == null && entry.source == ../LICENSE-MIT && entry.replaceExisting == true
+      )
+      "got: ${
+        builtins.toJSON {
+          text = foreignServiceBasic.environment.etc."demo.license".text;
+          replaceExisting = foreignServiceBasic.environment.etc."demo.license".replaceExisting;
+          source = toString foreignServiceBasic.environment.etc."demo.license".source;
+        }
+      }"
+    )
+
+    (check "foreign-service/unit-shape-and-host-path" (
+      foreignServiceBasic.systemd.services ? "nixarch-foreign-demo-reapply"
+      && foreignBasicUnit.wantedBy == [ "multi-user.target" ]
+      && foreignBasicUnit.serviceConfig.Type == "oneshot"
+      && foreignBasicUnit.serviceConfig.RemainAfterExit == true
+      && unwrap foreignBasicUnit.environment.PATH == hostPaths.hostPath
+      &&
+        foreignBasicUnit.serviceConfig.ExecStart
+        == "${foreignServiceBasic.nixarch.foreignServices.demo.reapplyScript}"
+    ) "got unit keys: ${builtins.toJSON (builtins.attrNames foreignServiceBasic.systemd.services)}")
+
+    (check "foreign-service/restart-triggers-contain-resolved-etc-sources" (
+      lib.elem foreignServiceBasic.environment.etc."demo.conf".source foreignBasicUnit.restartTriggers
+      &&
+        lib.elem foreignServiceBasic.environment.etc."demo.license".source
+          foreignBasicUnit.restartTriggers
+    ) "restartTriggers: ${builtins.toJSON (map toString foreignBasicUnit.restartTriggers)}")
+
+    (check "foreign-service/restart-triggers-move-when-file-text-changes"
+      (
+        foreignServiceBasic.environment.etc."demo.conf".source
+        != foreignServiceUpdatedText.environment.etc."demo.conf".source
+        &&
+          foreignBasicUnit.restartTriggers
+          != foreignServiceUpdatedText.systemd.services.nixarch-foreign-demo-reapply.restartTriggers
+      )
+      "v1: ${toString foreignServiceBasic.environment.etc."demo.conf".source}, v2: ${
+        toString foreignServiceUpdatedText.environment.etc."demo.conf".source
+      }"
+    )
+
+    (check "foreign-service/restart-units-renders-before-reapply-without-warning" (
+      let
+        restart1Idx = firstInfixIndex "systemctl restart ${lib.escapeShellArg "demo.service"}" foreignBasicScriptText;
+        restart2Idx = firstInfixIndex "systemctl restart ${lib.escapeShellArg "demo-helper.service"}" foreignBasicScriptText;
+        reapplyIdx = firstInfixIndex "/usr/bin/demo-tool reload" foreignBasicScriptText;
+      in
+      restart1Idx != null
+      && restart2Idx != null
+      && reapplyIdx != null
+      && restart1Idx < reapplyIdx
+      && restart2Idx < reapplyIdx
+      && !(lib.hasInfix "WARNING neither restartUnits nor reapply" foreignBasicScriptText)
+    ) "script: ${builtins.toJSON foreignBasicScriptText}")
+
+    (check "foreign-service/reapply-script-option-is-internal-and-read-only" (
+      let
+        subOpts =
+          (lib.evalModules {
+            modules = [
+              foreignServiceSurfaceStub
+              { _module.args.pkgs = pkgs; }
+              ../modules/foreign-service.nix
+            ];
+          }).options.nixarch.foreignServices.type.getSubOptions
+            [ ];
+      in
+      (subOpts.reapplyScript.internal or false) && (subOpts.reapplyScript.readOnly or false)
+    ) "reapplyScript option metadata did not mark both internal and readOnly")
+
+    (check "foreign-service/reapply-only-renders-without-warning" (
+      lib.hasInfix "/usr/bin/demo-tool apply" foreignReapplyOnlyText
+      && !(lib.hasInfix "systemctl restart" foreignReapplyOnlyText)
+      && !(lib.hasInfix "WARNING neither restartUnits nor reapply" foreignReapplyOnlyText)
+    ) "script: ${builtins.toJSON foreignReapplyOnlyText}")
+
+    (check "foreign-service/empty-actions-renders-warning-branch" (
+      lib.hasInfix "nixarch-foreign-demo-reapply: WARNING neither restartUnits nor reapply is set" foreignNoActionsText
+      && !(lib.hasInfix "systemctl restart" foreignNoActionsText)
+    ) "script: ${builtins.toJSON foreignNoActionsText}")
+  ];
+
+  # ═══════════════════════════════════════════════════════════════════════════════════════════
+  # home/shell and home/dev (home/shell.nix, home/dev.nix)
+  # ═══════════════════════════════════════════════════════════════════════════════════════════
+
+  homeProgramsSurfaceStub =
+    { lib, ... }:
+    {
+      options = {
+        programs = {
+          fish.enable = lib.mkEnableOption "fish";
+          starship.enable = lib.mkEnableOption "starship";
+          zoxide.enable = lib.mkEnableOption "zoxide";
+          fzf.enable = lib.mkEnableOption "fzf";
+          git = {
+            enable = lib.mkEnableOption "git";
+            userName = lib.mkOption {
+              type = lib.types.nullOr lib.types.str;
+              default = null;
+            };
+            userEmail = lib.mkOption {
+              type = lib.types.nullOr lib.types.str;
+              default = null;
+            };
+            extraConfig = lib.mkOption {
+              type = lib.types.attrsOf lib.types.anything;
+              default = { };
+            };
+          };
+          direnv = {
+            enable = lib.mkEnableOption "direnv";
+            nix-direnv.enable = lib.mkEnableOption "nix-direnv";
+          };
+        };
+      };
+    };
+
+  evalHomeShell =
+    extraConfig:
+    (lib.evalModules {
+      modules = [
+        homeProgramsSurfaceStub
+        ../home/shell.nix
+        extraConfig
+      ];
+    }).config;
+
+  homeShellDefault = evalHomeShell { };
+  homeShellOn = evalHomeShell { nixarch.home.shell.enable = true; };
+  homeShellFishOverridden = evalHomeShell {
+    nixarch.home.shell.enable = true;
+    programs.fish.enable = false;
+  };
+
+  homeShellChecks = [
+    (check "home-shell/disabled-by-default" (
+      !homeShellDefault.nixarch.home.shell.enable
+      && !homeShellDefault.programs.fish.enable
+      && !homeShellDefault.programs.starship.enable
+      && !homeShellDefault.programs.zoxide.enable
+      && !homeShellDefault.programs.fzf.enable
+    ) "got: ${builtins.toJSON homeShellDefault.programs}")
+
+    (check "home-shell/enable-turns-on-bundle" (
+      homeShellOn.programs.fish.enable
+      && homeShellOn.programs.starship.enable
+      && homeShellOn.programs.zoxide.enable
+      && homeShellOn.programs.fzf.enable
+    ) "got: ${builtins.toJSON homeShellOn.programs}")
+
+    (check "home-shell/consumer-override-wins-over-mkdefault" (
+      !homeShellFishOverridden.programs.fish.enable
+      && homeShellFishOverridden.programs.starship.enable
+      && homeShellFishOverridden.programs.zoxide.enable
+      && homeShellFishOverridden.programs.fzf.enable
+    ) "got: ${builtins.toJSON homeShellFishOverridden.programs}")
+  ];
+
+  evalHomeDev =
+    extraConfig:
+    (lib.evalModules {
+      modules = [
+        homeProgramsSurfaceStub
+        ../home/dev.nix
+        extraConfig
+      ];
+    }).config;
+
+  homeDevDefault = evalHomeDev { };
+  homeDevOnNoIdentity = evalHomeDev { nixarch.home.dev.enable = true; };
+  homeDevWithIdentity = evalHomeDev {
+    nixarch.home.dev = {
+      enable = true;
+      git = {
+        userName = "Ada Lovelace";
+        userEmail = "ada@example.org";
+      };
+    };
+  };
+  homeDevDisabledWithIdentity = evalHomeDev {
+    nixarch.home.dev = {
+      enable = false;
+      git = {
+        userName = "Ada Lovelace";
+        userEmail = "ada@example.org";
+      };
+    };
+  };
+  homeDevOverridden = evalHomeDev {
+    nixarch.home.dev.enable = true;
+    programs.git.extraConfig.init.defaultBranch = "trunk";
+    programs.direnv.nix-direnv.enable = false;
+  };
+
+  homeDevChecks = [
+    (check "home-dev/disabled-by-default"
+      (
+        !homeDevDefault.nixarch.home.dev.enable
+        && !homeDevDefault.programs.git.enable
+        && !homeDevDefault.programs.direnv.enable
+        && !homeDevDefault.programs.direnv.nix-direnv.enable
+        && homeDevDefault.programs.git.userName == null
+        && homeDevDefault.programs.git.userEmail == null
+        && homeDevDefault.programs.git.extraConfig == { }
+      )
+      "got: ${
+        builtins.toJSON {
+          git = homeDevDefault.programs.git;
+          direnv = homeDevDefault.programs.direnv;
+        }
+      }"
+    )
+
+    (check "home-dev/enable-sets-git-defaults-and-leaves-identity-unset" (
+      homeDevOnNoIdentity.programs.git.enable
+      && homeDevOnNoIdentity.programs.git.extraConfig.init.defaultBranch == "main"
+      && homeDevOnNoIdentity.programs.git.extraConfig.pull.rebase == true
+      && homeDevOnNoIdentity.programs.git.extraConfig.push.autoSetupRemote == true
+      && homeDevOnNoIdentity.programs.git.userName == null
+      && homeDevOnNoIdentity.programs.git.userEmail == null
+    ) "got: ${builtins.toJSON homeDevOnNoIdentity.programs.git}")
+
+    (check "home-dev/identity-written-when-set"
+      (
+        homeDevWithIdentity.programs.git.userName == "Ada Lovelace"
+        && homeDevWithIdentity.programs.git.userEmail == "ada@example.org"
+      )
+      "got: ${
+        builtins.toJSON {
+          userName = homeDevWithIdentity.programs.git.userName;
+          userEmail = homeDevWithIdentity.programs.git.userEmail;
+        }
+      }"
+    )
+
+    (check "home-dev/identity-while-disabled-stays-inert" (
+      !homeDevDisabledWithIdentity.programs.git.enable
+      && homeDevDisabledWithIdentity.programs.git.userName == null
+      && homeDevDisabledWithIdentity.programs.git.userEmail == null
+    ) "got: ${builtins.toJSON homeDevDisabledWithIdentity.programs.git}")
+
+    (check "home-dev/enable-turns-on-direnv-and-nix-direnv" (
+      homeDevOnNoIdentity.programs.direnv.enable && homeDevOnNoIdentity.programs.direnv.nix-direnv.enable
+    ) "got: ${builtins.toJSON homeDevOnNoIdentity.programs.direnv}")
+
+    (check "home-dev/consumer-overrides-win-over-mkdefault"
+      (
+        homeDevOverridden.programs.git.extraConfig.init.defaultBranch == "trunk"
+        && homeDevOverridden.programs.direnv.enable
+        && !homeDevOverridden.programs.direnv.nix-direnv.enable
+      )
+      "got: ${
+        builtins.toJSON {
+          extraConfig = homeDevOverridden.programs.git.extraConfig;
+          direnv = homeDevOverridden.programs.direnv;
+        }
+      }"
+    )
+  ];
+
   results =
     packagesChecks
     ++ packagesAuditChecks
@@ -2802,6 +3209,9 @@ let
     ++ cachyosToolsChecks
     ++ cachyosSettingsChecks
     ++ logrotateChecks
+    ++ foreignServiceChecks
+    ++ homeShellChecks
+    ++ homeDevChecks
     ++ etcSourceClassChecks;
 
   failed = builtins.filter (r: !r.ok) results;

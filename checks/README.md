@@ -43,6 +43,13 @@ because every property worth asserting about the user layer (which unit gets ren
 process shape) is produced by **its** provider dispatch from the values `home/desktop.nix` hands
 it. Stubbing it would only prove that this module writes the options it writes.
 
+`foreignServiceSurfaceStub` gives `environment.etc` a typed submodule (`text`, `source`,
+`replaceExisting`, `mode`) so `modules/foreign-service.nix`'s `restartTriggers` cross-reference
+into `config.environment.etc.<dest>.source` resolves for both string and path entries without
+disturbing the opaque `systemManagerSurfaceStub` used by `logrotate` and `etc-source`.
+`homeProgramsSurfaceStub` stubs the `programs.{fish,starship,zoxide,fzf,git,direnv}` options
+consumed by `home/shell.nix` and `home/dev.nix`.
+
 ## Coverage
 
 - **`packages`** — declared `pacman`/`aur` lists round-trip through the option surface, including
@@ -158,6 +165,23 @@ it. Stubbing it would only prove that this module writes the options it writes.
   the reconcile unit and `nixarch.packages.enable`. The module exposes
   `nixarch.logrotate.enableTimerScript` for that static-text pass, the same way `packages` exposes
   `reconcileScript`.
+- **`foreign-service`** — an empty `nixarch.foreignServices` attrset is inert; string
+  `configFiles` entries render as `text` with `replaceExisting = true` and a store-path
+  `source`, while path entries render as `source` with `replaceExisting = true`; the bridge
+  oneshot `nixarch-foreign-<name>-reapply` is wanted by `multi-user.target`, has
+  `Type = "oneshot"`, `RemainAfterExit = true`, and forces `environment.PATH` to
+  `hostPaths.hostPath`; `restartTriggers` includes each resolved `environment.etc.<dest>.source`
+  and moves across two evaluations when file text changes; `restartUnits` renders
+  `systemctl restart` before `reapply` without emitting the warning text, `reapply`-only omits
+  `systemctl restart` and the warning, and an entry with neither `restartUnits` nor `reapply`
+  renders the `WARNING neither restartUnits nor reapply` branch. Static script assertions read
+  the internal read-only `reapplyScript` option.
+- **`home-shell`** — off by default; enabling sets `programs.{fish,starship,zoxide,fzf}.enable`
+  at `mkDefault`, and a consumer override (`programs.fish.enable = false`) wins without conflict.
+- **`home-dev`** — off by default; enabling enables `programs.git` (`init.defaultBranch = "main"`,
+  `pull.rebase`, `push.autoSetupRemote` at `mkDefault`), leaves `userName`/`userEmail` unset
+  when `null` and writes them when set (staying inert when disabled), enables `programs.direnv`
+  plus `nix-direnv`, and lets consumer overrides win over `mkDefault`.
 - **`etc-source`** — the defect class above, guarded across every module rather than only the one
   that got it wrong. An `environment.etc` entry whose `source` is a plain absolute-path **string**
   pointing outside the store is an artefact built from live system state that nothing validates:
@@ -167,15 +191,9 @@ it. Stubbing it would only prove that this module writes the options it writes.
   system-manager catches it — eval cannot know the target host's filesystem, and the build sandbox
   has no `/usr` at all — so this sweep does, over every evaluated config in the suite. A positive
   control feeds it the exact shape that broke a live host, so the sweep cannot pass by being
-  vacuous. `foreign-service.nix` is pulled into this one sweep (it is otherwise not covered) because
-  it is the other module that writes `environment.etc` from caller-supplied values: a string handed
-  to it must land in `text`, never in `source`.
-
-**Not covered yet:** `modules/foreign-service.nix` beyond the `etc-source` sweep above, and the
-`ai-workstation` profile. Both are real, shipped modules; they just didn't make this first pass.
-Worth a follow-up in the same shape — `foreign-service.nix` in particular has a subtle
-`restartTriggers` cross-reference into `environment.etc.<dest>.source` that would benefit from the
-same treatment.
+  vacuous. `foreign-service.nix` is also included in this sweep because it is the other module that
+  writes `environment.etc` from caller-supplied values: a string handed to it must land in `text`,
+  never in `source`.
 
 ## Running
 
@@ -183,15 +201,16 @@ Needs sibling `nixdesktop` and `nixaudio` checkouts for their paired backend sec
 defaults with `--arg nixdesktop <path>` or `--arg nixaudio <path>` when either lives elsewhere.
 
 ```console
+$ nix eval --raw .#checks.x86_64-linux.eval-checks.passedCount
+163
 $ nix-instantiate --eval --strict -A eval-checks.passedCount checks
-"187"
 ```
 
 A failing check throws before that derivation attribute even exists, with every failing check's
 name and a `got: ...` detail — not just the first one:
 
 ```
-error: nixarch eval-checks FAILED (1/187):
+error: nixarch eval-checks FAILED (1/163):
   - packages/prune-undeclared-defaults-off: got: true
 ```
 

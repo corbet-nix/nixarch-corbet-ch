@@ -321,6 +321,9 @@ against a live machine.
 | `cachyos-tools` | All four options default off and are independent; each is gated on `distro = "cachyos"` with an assertion on other distros; nothing lands in `aur`; the lists concatenate. |
 | `cachyos-settings` | Off by default; enabling on CachyOS adds exactly `cachyos-settings`; other distros emit nothing and fail an assertion. |
 | `logrotate` | Off by default; enabling adds exactly `logrotate` and a timer-enable oneshot ordered after the reconciler without a hard `require`; no `/etc` symlink for the timer is rendered; drop-ins render under `logrotate.d/<name>` with `replaceExisting`. |
+| `foreign-service` | Empty `foreignServices` is inert; string and path `configFiles` render with `replaceExisting = true`; the reapply oneshot sets `wantedBy`, `Type`, `RemainAfterExit`, host `PATH`, and `restartTriggers` tracking `environment.etc.<dest>.source`; `restartUnits`, `reapply`, and the empty-actions warning branch render as declared. |
+| `home-shell` | Off by default; enabling turns on `programs.{fish,starship,zoxide,fzf}` at `mkDefault`, and consumer overrides win without conflict. |
+| `home-dev` | Off by default; enabling turns on `programs.git` defaults and `programs.direnv` + `nix-direnv` at `mkDefault`, keeps `userName`/`userEmail` unset until supplied, and lets consumer overrides win. |
 | `etc-source` | No module renders an `environment.etc` entry whose `source` is a string outside the Nix store, with a positive control proving the sweep is not vacuous. |
 
 ### Running
