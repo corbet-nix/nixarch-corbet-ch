@@ -1064,6 +1064,42 @@ let
     };
   };
 
+  # The container early-boot fix. `gidsContainerFixDefault` is the interesting default case: the
+  # module on, the fix on, and NO tty pinned -- the fix must still render, taking its gid from
+  # `fallbackTtyGid`, because that is exactly the container it exists for. The others pin the
+  # gid, rename the unit, and prove the module-level switch still wins over the fix's own.
+  gidsContainerFixDefault = evalDeviceGids {
+    nixarch.deviceGidsEnable = true;
+    nixarch.ttyDevpts.containerEarlyFix.enable = true;
+  };
+  gidsContainerFixWithTty = evalDeviceGids {
+    nixarch.deviceGidsEnable = true;
+    nixarch.deviceGids = {
+      tty = 403;
+    };
+    nixarch.ttyDevpts.containerEarlyFix.enable = true;
+  };
+  gidsContainerFixRenamed = evalDeviceGids {
+    nixarch.deviceGidsEnable = true;
+    nixarch.deviceGids = {
+      tty = 403;
+    };
+    nixarch.ttyDevpts.containerEarlyFix = {
+      enable = true;
+      unitName = "my-ptmx-fix";
+    };
+  };
+  gidsContainerFixModuleDisabled = evalDeviceGids {
+    nixarch.deviceGidsEnable = false;
+    nixarch.ttyDevpts.containerEarlyFix.enable = true;
+  };
+  gidsContainerFixOff = evalDeviceGids {
+    nixarch.deviceGidsEnable = true;
+    nixarch.deviceGids = {
+      tty = 403;
+    };
+  };
+
   # A minimal stand-in for nixiam's own `options.nixiam.posix.deviceGroups` (modules/posix.nix) --
   # not a checkout of that repo, since nixarch takes it as neither a flake input nor an
   # import (see modules/device-gids.nix's header). What is under test here is only that
@@ -1256,6 +1292,63 @@ let
     (check "device-gids/partial-override-keeps-devpts-lockstep-from-untouched-tty"
       (gidsPartialOverrideKeepsSiblings.systemd.services ? "devpts-gid")
       "systemd.services keys: ${builtins.toJSON (builtins.attrNames gidsPartialOverrideKeepsSiblings.systemd.services)}"
+    )
+
+    # ── the container early-boot ptmx fix (nixarch.ttyDevpts.containerEarlyFix) ──
+    # Default off: the ordinary tty-pinned host above must gain no extra unit, or every
+    # existing consumer's rendered config changes just by taking this module version.
+    (check "device-gids/container-fix-default-off-emits-nothing"
+      (!(gidsContainerFixOff.systemd.services ? "nixarch-container-ptmx"))
+      "systemd.services keys: ${builtins.toJSON (builtins.attrNames gidsContainerFixOff.systemd.services)}"
+    )
+
+    # The case the fix exists for: on, container-gated, early, and taking the fallback gid
+    # because nobody pinned `tty`. Its ExecStart carries the module's actual defaults.
+    (check "device-gids/container-fix-renders-with-fallback-gid-when-tty-unpinned"
+      (
+        let
+          u = gidsContainerFixDefault.systemd.services.nixarch-container-ptmx or { };
+          execStart = u.serviceConfig.ExecStart or [ ];
+        in
+        lib.elem "sysinit.target" (u.wantedBy or [ ])
+        && (u.unitConfig.ConditionVirtualization or null) == "container"
+        && (u.unitConfig.DefaultDependencies or null) == false
+        && (u.serviceConfig.Type or null) == "oneshot"
+        && u.serviceConfig.RemainAfterExit == true
+        && lib.any (l: lib.hasInfix "gid=5,mode=620,ptmxmode=666" l) execStart
+        && lib.any (l: lib.hasInfix "ln -sf pts/ptmx /dev/ptmx" l) execStart
+      )
+      "unit: ${builtins.toJSON (gidsContainerFixDefault.systemd.services.nixarch-container-ptmx or null)}"
+    )
+
+    # A pinned tty gid wins over the fallback, and the ordering is the documented one.
+    (check "device-gids/container-fix-uses-pinned-tty-gid-and-ordering"
+      (
+        let
+          u = gidsContainerFixWithTty.systemd.services.nixarch-container-ptmx or { };
+          execStart = u.serviceConfig.ExecStart or [ ];
+        in
+        lib.any (l: lib.hasInfix "gid=403,mode=620,ptmxmode=666" l) execStart
+        && lib.elem "sshd.service" (u.before or [ ])
+        && lib.elem "systemd-user-sessions.service" (u.before or [ ])
+        && lib.elem "systemd-remount-fs.service" (u.after or [ ])
+      )
+      "unit: ${builtins.toJSON (gidsContainerFixWithTty.systemd.services.nixarch-container-ptmx or null)}"
+    )
+
+    (check "device-gids/container-fix-honours-custom-unit-name"
+      (
+        gidsContainerFixRenamed.systemd.services ? "my-ptmx-fix"
+        && !(gidsContainerFixRenamed.systemd.services ? "nixarch-container-ptmx")
+      )
+      "systemd.services keys: ${builtins.toJSON (builtins.attrNames gidsContainerFixRenamed.systemd.services)}"
+    )
+
+    # The fix's own toggle cannot resurrect the unit when the module itself is off -- the
+    # module's "complete no-op when disabled" promise outranks it.
+    (check "device-gids/container-fix-cannot-bypass-module-disable"
+      (gidsContainerFixModuleDisabled.systemd.services == { })
+      "systemd.services keys: ${builtins.toJSON (builtins.attrNames gidsContainerFixModuleDisabled.systemd.services)}"
     )
   ];
 

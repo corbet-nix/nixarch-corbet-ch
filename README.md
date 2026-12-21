@@ -196,6 +196,9 @@ optionally remounts `/dev/pts` when the `tty` group is pinned.
 | `nixarch.deviceGids` | attribute set of integer | `{}` | Group name to gid map; an empty map is a no-op. Per-key defaults are taken from `config.nixiam.posix.deviceGroups` when nixiam is composed in the same evaluation. |
 | `nixarch.ttyDevpts.mode` | string | `"620"` | Mode applied when `/dev/pts` is remounted. |
 | `nixarch.ttyDevpts.ptmxmode` | string | `"666"` | `ptmxmode` applied when `/dev/pts` is remounted. |
+| `nixarch.ttyDevpts.containerEarlyFix.enable` | bool | `false` | Early sysinit, container-only devpts remount and `/dev/ptmx` symlink, before sshd and the user sessions. |
+| `nixarch.ttyDevpts.containerEarlyFix.unitName` | string | `"nixarch-container-ptmx"` | Name of the early fix oneshot unit. |
+| `nixarch.ttyDevpts.containerEarlyFix.fallbackTtyGid` | integer | `5` | Gid for the early remount when `nixarch.deviceGids.tty` is unset. |
 
 ### `nixarch.gshadowSync`
 
@@ -403,7 +406,7 @@ against a live machine.
 | `packages` | Declared `pacman`/`aur` lists round-trip and concatenate; pruning defaults off and the two prune toggles are independent; `effectiveKeep` always contains the package-manager floor; the reconcile unit exists only when enabled and carries the host PATH; the generated script uses an `if`-guarded AUR batch with per-package fallback and non-zero exit on failure; every `syncDbPolicy` variant renders the expected gate and never a bare `pacman -Sy`. |
 | `packages-audit` | The audit service and timer exist only when enabled; the timer is not wanted by the activation target; the service has a finite timeout; group membership is read with one batched `pacman -Sgg` query; a declared entry with a version constraint is compared by its name part. |
 | `base-packages` | The uniform package names are always present; `paru` is AUR on `arch` and pacman on `cachyos`, never both; CachyOS repository names appear only on the `cachyos` floor; the lists concatenate with a consumer's own. |
-| `device-gids` | A gid map renders into `users.groups`; the `tty` entry arms the devpts unit; an empty map or a disabled module is inert; nixiam's device groups become per-key defaults and a partial override keeps the untouched siblings. |
+| `device-gids` | A gid map renders into `users.groups`; the `tty` entry arms the devpts unit; an empty map or a disabled module is inert; nixiam's device groups become per-key defaults and a partial override keeps the untouched siblings; the container early fix is off by default, renders a container-gated sysinit unit (fallback gid when `tty` is unpinned, the pinned gid otherwise), honours a custom unit name, and cannot bypass a disabled module. |
 | `gshadow-sync` | The unit exists, is ordered after `userborn`/`gid-migrate` and before `shadow.service`, is wanted by both `multi-user.target` and `shadow.service`, and is not `RemainAfterExit`. |
 | `desktop-backend` | nixdesktop roles resolve to the expected Arch packages; KDE packages are absent by default and appear on explicit opt-in; capability roles and AUR partitioning behave as declared; the system and user layers agree on the Soteria command. Runs only in the standalone suite. |
 | `home-desktop` | The polkit agent renders a unit; `gnome-keyring` renders a keyring unit; `oo7` renders none while remaining the selected provider and raising no assertions. Runs only in the standalone suite. |

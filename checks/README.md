@@ -104,7 +104,11 @@ consumed by `home/shell.nix` and `home/dev.nix`.
   `desktop-backend`/`shelly`/`logrotate` are each checked for.
 - **`device-gids`** — a gid map renders into `users.groups.<name>.gid`; the `tty` entry alone
   arms the devpts remount unit; an empty map, and a populated map with the module disabled, are
-  both genuine no-ops (no unit, no group declarations).
+  both genuine no-ops (no unit, no group declarations). `nixarch.ttyDevpts.containerEarlyFix`
+  emits nothing by default; enabled, it renders a `sysinit.target` oneshot gated on
+  `ConditionVirtualization = "container"`, carrying the pinned tty gid (or `fallbackTtyGid` when
+  none is pinned) and the `ln -sf pts/ptmx /dev/ptmx` step, honours a custom `unitName`, and is
+  still suppressed when the module itself is disabled.
 - **`gshadow-sync`** — enabling the module produces the `gshadow-sync` unit with its documented
   ordering (`after` userborn/gid-migrate, `before` shadow.service, `wantedBy` both
   multi-user.target and shadow.service) and is *not* `RemainAfterExit`; disabled contributes
@@ -251,7 +255,7 @@ defaults with `--arg nixdesktop <path>` or `--arg nixaudio <path>` when either l
 
 ```console
 $ nix eval --raw .#checks.x86_64-linux.eval-checks.passedCount
-214
+219
 $ nix-instantiate --eval --strict -A eval-checks.passedCount checks
 ```
 

@@ -104,6 +104,14 @@ let
   '';
 
   ttyGid = cfg.tty or null;
+
+  # The gid the early container remount uses. `nixarch.deviceGids.tty` when the caller pinned
+  # one; otherwise the classic tty gid, so a host that never filled the map still gets a
+  # correct remount rather than `gid=null` (the fallback is the tty group's own long-standing
+  # number, not a guess). Deliberately independent of whether `deviceGids` is non-empty: the
+  # early fix exists for containers whose tty gid nobody pinned, and gating it on a populated
+  # map would silently skip exactly those.
+  effectiveTtyGid = if ttyGid != null then ttyGid else ttyCfg.containerEarlyFix.fallbackTtyGid;
 in
 {
   options.nixarch = {
@@ -156,6 +164,34 @@ in
         type = lib.types.str;
         default = "666";
         description = "ptmxmode to apply to the /dev/pts mount when the tty gid is remounted.";
+      };
+
+      # LXC's autodev leaves /dev/ptmx without its pts/ptmx symlink and mounts devpts without
+      # ptmxmode=666, so an unprivileged login cannot allocate a pseudo terminal until both are
+      # put right. This is the generic home for that fix: an early sysinit unit, container-only
+      # (a real machine's udev/devtmpfs already does this and a remount there would be wrong),
+      # ordered before sshd and the user sessions. Off by default; behaviour is unchanged when
+      # off. The existing devpts-gid unit stays what keeps devpts in lockstep after a live
+      # switch; this one adds the early remount and the /dev/ptmx link that one does not make.
+      containerEarlyFix = {
+        enable = lib.mkEnableOption ''
+          the early sysinit, container-only devpts remount and /dev/ptmx symlink, before sshd
+          and the user sessions'';
+
+        unitName = lib.mkOption {
+          type = lib.types.str;
+          default = "nixarch-container-ptmx";
+          description = "Name of the early container ptmx-fix oneshot unit.";
+        };
+
+        fallbackTtyGid = lib.mkOption {
+          type = lib.types.int;
+          default = 5;
+          description = ''
+            Gid for the early remount when `nixarch.deviceGids.tty` is unset -- the tty
+            group's classic number. Ignored when `tty` is pinned.
+          '';
+        };
       };
     };
   };
@@ -219,6 +255,33 @@ in
           ExecStart = [
             "${pkgs.util-linux}/bin/mount -o remount,gid=${toString ttyGid},mode=${ttyCfg.mode},ptmxmode=${ttyCfg.ptmxmode} devpts /dev/pts"
             "-${pkgs.coreutils}/bin/chgrp ${toString ttyGid} /dev/ptmx"
+          ];
+        };
+      };
+    })
+
+    # The container early-boot fix. Gated on the module being enabled AND its own toggle, but
+    # deliberately NOT on `groupNames != [ ]`: it is there for containers whose tty gid nobody
+    # pinned, and `effectiveTtyGid` already supplies a sane gid for that case.
+    (lib.mkIf (enabled && ttyCfg.containerEarlyFix.enable) {
+      systemd.services.${ttyCfg.containerEarlyFix.unitName} = {
+        description = "Fix /dev/pts ptmxmode + /dev/ptmx symlink for PTY allocation (container autodev gap)";
+        wantedBy = [ "sysinit.target" ];
+        before = [
+          "sshd.service"
+          "systemd-user-sessions.service"
+        ];
+        after = [ "systemd-remount-fs.service" ];
+        unitConfig = {
+          DefaultDependencies = false;
+          ConditionVirtualization = "container";
+        };
+        serviceConfig = {
+          Type = "oneshot";
+          RemainAfterExit = true;
+          ExecStart = [
+            "${pkgs.util-linux}/bin/mount -o remount,gid=${toString effectiveTtyGid},mode=${ttyCfg.mode},ptmxmode=${ttyCfg.ptmxmode} devpts /dev/pts"
+            "${pkgs.coreutils}/bin/ln -sf pts/ptmx /dev/ptmx"
           ];
         };
       };
