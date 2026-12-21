@@ -52,6 +52,11 @@
         # Import alongside `packages`; it is gated on that module's own `enable` as well as its own.
         packages-audit = ./modules/packages-audit.nix;
 
+        # Periodic unattended full upgrade (pacman -Syu, then the AUR helper over the
+        # installed set) with a pre-upgrade ZFS snapshot on ZFS roots and optional
+        # Prometheus textfile metrics. See modules/safety-upgrade.nix.
+        safety-upgrade = ./modules/safety-upgrade.nix;
+
         # The pacman packages every nixarch host wants, unconditionally — no `enable` of its
         # own, unlike shelly below; see modules/base-packages.nix for why.
         base-packages = ./modules/base-packages.nix;

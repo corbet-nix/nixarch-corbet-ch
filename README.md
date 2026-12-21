@@ -14,7 +14,7 @@ currently empty; modules are exported individually as described below.
 
 | Output | Names | Purpose |
 |---|---|---|
-| `systemManagerModules` | `gshadow-sync`, `device-gids`, `packages`, `packages-audit`, `base-packages`, `foreign-service`, `logrotate`, `gcroot-guard`, `desktop-backend`, `audio-backend`, `shelly`, `cachyos-tools`, `cachyos-settings` | Modules for a `system-manager` configuration. |
+| `systemManagerModules` | `gshadow-sync`, `device-gids`, `packages`, `packages-audit`, `safety-upgrade`, `base-packages`, `foreign-service`, `logrotate`, `gcroot-guard`, `desktop-backend`, `audio-backend`, `shelly`, `cachyos-tools`, `cachyos-settings` | Modules for a `system-manager` configuration. |
 | `nixosModules` | `gshadow-sync`, `device-gids`, `default` (`gshadow-sync`) | The same modules for NixOS, where the underlying mechanisms are identical. |
 | `homeManagerModules` | `shell`, `dev`, `desktop`, `audio` | Modules for a Home Manager configuration. |
 | `packages.x86_64-linux.pacutils-build` | `pkgs/pacutils/` | The build of the pacutils repair package for CachyOS Pacman 7.1 in an isolated Arch container through a BuildKit daemon you provide; see [`pkgs/pacutils/README.md`](pkgs/pacutils/README.md). |
@@ -144,6 +144,37 @@ bare package name.
 |---|---|---|---|
 | `nixarch.packages.audit.enable` | bool | `false` | Enable the periodic audit service and timer. |
 | `nixarch.packages.audit.script` | package, read-only, internal | computed | The generated audit script, exposed for static checks. |
+
+### `nixarch.safetyUpgrade`
+
+Periodic unattended full upgrade of the host: when the last completed full upgrade
+(the newer of this unit's own recorded success and the newest completed full upgrade
+in the pacman log) is at least `minAgeHours` old, it snapshots a ZFS root first
+(aborting before the upgrade if that fails), runs `pacman -Syu`, then — only when
+`aurUser` is set — the AUR helper as that user, with the same `--assume-installed`
+overrides. It never reboots and never runs while pacman holds its lock. Metrics are
+Prometheus node_exporter textfile format, written atomically; `textfileDir = null`
+disables them.
+
+| Option | Type | Default | Purpose |
+|---|---|---|---|
+| `nixarch.safetyUpgrade.enable` | bool | `false` | Enable the timer-driven full-upgrade service and timer. |
+| `nixarch.safetyUpgrade.minAgeHours` | positive integer | `20` | Minimum age (hours) of the last full upgrade before this runs again. |
+| `nixarch.safetyUpgrade.keepSnapshots` | positive integer | `3` | Pre-upgrade ZFS snapshots of ours that stay. |
+| `nixarch.safetyUpgrade.aurUser` | null or string | `null` | User the AUR helper runs as; `null` upgrades official repositories only. |
+| `nixarch.safetyUpgrade.aurHelper` | string | `"paru"` | AUR helper binary; it must already exist on the host. |
+| `nixarch.safetyUpgrade.assumeInstalled` | list of string | `config.nixarch.packages.assumeInstalled or []` | `name=version` virtual dependency overrides passed to both upgrades. |
+| `nixarch.safetyUpgrade.pacmanLog` | string | `"/var/log/pacman.log"` | Pacman log scanned for the last completed full upgrade. |
+| `nixarch.safetyUpgrade.stateFile` | string | `"/var/lib/nixarch-safety-upgrade/last-success"` | File recording this unit's last successful upgrade epoch. |
+| `nixarch.safetyUpgrade.textfileDir` | null or string | `"/var/lib/node-exporter-textfile"` | Directory for textfile metrics; `null` disables them. |
+| `nixarch.safetyUpgrade.textfileName` | string | `"arch-upgrade.prom"` | Textfile metrics file name inside `textfileDir`. |
+| `nixarch.safetyUpgrade.lastUpgradeMetric` | string | `"nixarch_last_full_upgrade_timestamp_seconds"` | Gauge for the last completed full-upgrade epoch. |
+| `nixarch.safetyUpgrade.lastResultMetric` | string | `"nixarch_safety_upgrade_last_result"` | Gauge for the last run's result (1 ok, 0 failed). |
+| `nixarch.safetyUpgrade.unitName` | string | `"nixarch-safety-upgrade"` | Base name of the service and timer units. |
+| `nixarch.safetyUpgrade.onCalendar` | string | `"*-*-* 05:40:00"` | Timer calendar event for the daily check. |
+| `nixarch.safetyUpgrade.randomizedDelaySec` | string | `"1h"` | Randomised delay added to the timer event. |
+| `nixarch.safetyUpgrade.timeoutStartSec` | string | `"3h"` | Maximum duration of one upgrade run. |
+| `nixarch.safetyUpgrade.script` | package, read-only, internal | computed | The generated upgrade script, exposed for static checks. |
 
 ### `modules/base-packages.nix`
 
@@ -325,6 +356,7 @@ against a live machine.
 | `home-shell` | Off by default; enabling turns on `programs.{fish,starship,zoxide,fzf}` at `mkDefault`, and consumer overrides win without conflict. |
 | `home-dev` | Off by default; enabling turns on `programs.git` defaults and `programs.direnv` + `nix-direnv` at `mkDefault`, keeps `userName`/`userEmail` unset until supplied, and lets consumer overrides win. |
 | `etc-source` | No module renders an `environment.etc` entry whose `source` is a string outside the Nix store, with a positive control proving the sweep is not vacuous. |
+| `safety-upgrade` | Disabled renders nothing; enabled renders the oneshot service and persistent timer; the default `aurUser = null` omits the AUR step while `nixarch.safetyUpgrade.aurUser = "builder"` renders `runuser -u builder -- paru -Sua --noconfirm`; composed with `packages`, the inherited `--assume-installed` occurs exactly twice (pacman and AUR); the script snapshots ZFS before `pacman -Syu`, never runs a bare `pacman -Sy`, honours the pacman lock, derives the last full upgrade from completed log transactions, writes textfile metrics atomically, and `textfileDir = null` disables metrics. |
 
 ### Running
 

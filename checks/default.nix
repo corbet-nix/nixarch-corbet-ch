@@ -3017,6 +3017,231 @@ let
   ];
 
   # ═══════════════════════════════════════════════════════════════════════════════════════════
+  # safety-upgrade (modules/safety-upgrade.nix)
+  # ═══════════════════════════════════════════════════════════════════════════════════════════
+  #
+  # Composed with modules/packages.nix so the `assumeInstalled` inheritance is exercised the way
+  # a real host composes them. The AUR user for the inheritance check is set on
+  # `nixarch.safetyUpgrade.aurUser` -- on `nixarch.packages.aurUser` the safety module's own AUR
+  # step would silently stay compiled out (null default) and the `--assume-installed` check below
+  # would pass with only the pacman occurrence, which is exactly the defect this section exists
+  # to catch: the rendered script must carry `--assume-installed` TWICE (pacman and AUR helper),
+  # i.e. splitting on it yields exactly 3 parts.
+
+  evalSafetyUpgrade =
+    extraConfig:
+    evalMod [
+      ../modules/packages.nix
+      ../modules/safety-upgrade.nix
+      extraConfig
+    ];
+
+  safetyDisabled = evalSafetyUpgrade { };
+  safetyEnabled = evalSafetyUpgrade { nixarch.safetyUpgrade.enable = true; };
+  safetyText = safetyEnabled.nixarch.safetyUpgrade.script.text;
+  safetyAurText =
+    (evalSafetyUpgrade {
+      nixarch.safetyUpgrade = {
+        enable = true;
+        aurUser = "builder";
+      };
+    }).nixarch.safetyUpgrade.script.text;
+  safetyAssumeText =
+    (evalSafetyUpgrade {
+      nixarch.packages.assumeInstalled = [ "evdi=1.15.0" ];
+      nixarch.safetyUpgrade = {
+        enable = true;
+        aurUser = "builder";
+      };
+    }).nixarch.safetyUpgrade.script.text;
+  safetyCustomText =
+    (evalSafetyUpgrade {
+      nixarch.safetyUpgrade = {
+        enable = true;
+        textfileName = "custom-upgrade.prom";
+        lastUpgradeMetric = "custom_last_upgrade";
+        lastResultMetric = "custom_last_result";
+      };
+    }).nixarch.safetyUpgrade.script.text;
+  safetyNoMetricsText =
+    (evalSafetyUpgrade {
+      nixarch.safetyUpgrade = {
+        enable = true;
+        textfileDir = null;
+      };
+    }).nixarch.safetyUpgrade.script.text;
+
+  safetyUpgradeChecks = [
+    (check "safety-upgrade/disabled-renders-nothing"
+      (safetyDisabled.systemd.services == { } && safetyDisabled.systemd.timers == { })
+      "services: ${builtins.toJSON (builtins.attrNames safetyDisabled.systemd.services)}, timers: ${builtins.toJSON (builtins.attrNames safetyDisabled.systemd.timers)}"
+    )
+
+    (check "safety-upgrade/enabled-renders-service-and-timer"
+      (
+        safetyEnabled.systemd.services ? "nixarch-safety-upgrade"
+        && safetyEnabled.systemd.timers ? "nixarch-safety-upgrade"
+      )
+      "services: ${builtins.toJSON (builtins.attrNames safetyEnabled.systemd.services)}, timers: ${builtins.toJSON (builtins.attrNames safetyEnabled.systemd.timers)}"
+    )
+
+    (check "safety-upgrade/service-shape" (
+      let
+        svc = safetyEnabled.systemd.services.nixarch-safety-upgrade;
+        sc = svc.serviceConfig or { };
+      in
+      (sc.Type or null) == "oneshot"
+      && (sc.ExecStart or null) == "${safetyEnabled.nixarch.safetyUpgrade.script}"
+      && (sc.Nice or null) == 15
+      && (sc.IOSchedulingClass or null) == "idle"
+      && (sc.Restart or null) == "on-failure"
+      && (sc.RestartSec or null) == "1h"
+      && (sc.TimeoutStartSec or null) == "3h"
+      && ((svc.unitConfig or { }).StartLimitIntervalSec or null) == "4h"
+      && ((svc.unitConfig or { }).StartLimitBurst or null) == 3
+      && ((svc.wantedBy or [ ]) == [ ])
+    ) "service: ${builtins.toJSON (safetyEnabled.systemd.services.nixarch-safety-upgrade or null)}")
+
+    (check "safety-upgrade/timer-shape" (
+      let
+        timer = safetyEnabled.systemd.timers.nixarch-safety-upgrade;
+        tc = timer.timerConfig or { };
+      in
+      (timer.wantedBy or [ ]) == [ "timers.target" ]
+      && (tc.OnCalendar or null) == "*-*-* 05:40:00"
+      && (tc.Persistent or null) == true
+      && (tc.RandomizedDelaySec or null) == "1h"
+      && (tc.Unit or null) == "nixarch-safety-upgrade.service"
+    ) "timer: ${builtins.toJSON (safetyEnabled.systemd.timers.nixarch-safety-upgrade or null)}")
+
+    (check "safety-upgrade/option-defaults" (
+      let
+        c = safetyEnabled.nixarch.safetyUpgrade;
+      in
+      c.minAgeHours == 20 && c.keepSnapshots == 3 && c.aurUser == null && c.aurHelper == "paru"
+    ) "got: ${builtins.toJSON safetyEnabled.nixarch.safetyUpgrade}")
+
+    (check "safety-upgrade/path-and-metric-defaults" (
+      let
+        c = safetyEnabled.nixarch.safetyUpgrade;
+      in
+      c.pacmanLog == "/var/log/pacman.log"
+      && c.stateFile == "/var/lib/nixarch-safety-upgrade/last-success"
+      && c.textfileDir == "/var/lib/node-exporter-textfile"
+      && c.textfileName == "arch-upgrade.prom"
+      && c.lastUpgradeMetric == "nixarch_last_full_upgrade_timestamp_seconds"
+      && c.lastResultMetric == "nixarch_safety_upgrade_last_result"
+      && c.unitName == "nixarch-safety-upgrade"
+      && c.onCalendar == "*-*-* 05:40:00"
+      && c.randomizedDelaySec == "1h"
+      && c.timeoutStartSec == "3h"
+    ) "got: ${builtins.toJSON safetyEnabled.nixarch.safetyUpgrade}")
+
+    # gnused is load-bearing, not decorative: the script's log parsing uses sed. The other host
+    # tools ride the same store PATH.
+    (check "safety-upgrade/script-path-carries-host-tools" (
+      lib.hasInfix "gnused" safetyText
+      && lib.hasInfix "gawk" safetyText
+      && lib.hasInfix "gnugrep" safetyText
+      && lib.hasInfix "util-linux" safetyText
+      && lib.hasInfix ":/usr/bin:/usr/local/bin" safetyText
+    ) "script PATH does not carry the expected tool set")
+
+    (check "safety-upgrade/null-aur-user-omits-the-aur-step" (
+      !(lib.hasInfix "runuser" safetyText) && !(lib.hasInfix "-Sua" safetyText)
+    ) "script with aurUser = null unexpectedly renders an AUR step")
+
+    (check "safety-upgrade/aur-user-renders-runuser-helper"
+      (lib.hasInfix "runuser -u builder -- paru -Sua --noconfirm" safetyAurText)
+      "script with nixarch.safetyUpgrade.aurUser = \"builder\" lacks the runuser AUR step"
+    )
+
+    # THE binding inheritance check: exactly two occurrences (pacman + AUR helper). One
+    # occurrence (split length 2) would mean the AUR step was silently omitted -- see the
+    # section header above.
+    (check "safety-upgrade/assume-installed-occurs-exactly-twice"
+      (builtins.length (lib.splitString "--assume-installed" safetyAssumeText) == 3)
+      "got ${toString (builtins.length (lib.splitString "--assume-installed" safetyAssumeText))} parts, expected exactly 3 (2 occurrences)"
+    )
+
+    (check "safety-upgrade/assume-installed-reaches-both-transactions" (
+      lib.hasInfix "pacman -Syu --noconfirm --assume-installed" safetyAssumeText
+      && lib.hasInfix "paru -Sua --noconfirm --assume-installed" safetyAssumeText
+      && lib.hasInfix "evdi=1.15.0" safetyAssumeText
+    ) "the inherited assumeInstalled entry does not reach both pacman -Syu and the AUR helper")
+
+    (check "safety-upgrade/runs-full-upgrade-never-bare-Sy" (
+      lib.hasInfix "pacman -Syu --noconfirm" safetyText
+      && lib.all (t: !(lib.hasInfix "pacman -Sy " t) && !(lib.hasInfix "pacman -Sy\n" t)) [
+        safetyText
+        safetyAurText
+        safetyAssumeText
+      ]
+    ) "script lacks `pacman -Syu --noconfirm` or renders a bare `pacman -Sy` (partial upgrade)")
+
+    (check "safety-upgrade/pacman-lock-is-respected" (lib.hasInfix "/var/lib/pacman/db.lck" safetyText)
+      "script does not check pacman's lock file"
+    )
+
+    # A guard that runs after the thing it guards is not a guard: the snapshot must precede
+    # the upgrade in the rendered script, not merely exist somewhere in it.
+    (check "safety-upgrade/zfs-snapshot-precedes-the-upgrade" (
+      let
+        snapIdx = firstInfixIndex "zfs snapshot" safetyText;
+        syuIdx = firstInfixIndex "pacman -Syu" safetyText;
+      in
+      snapIdx != null && syuIdx != null && snapIdx < syuIdx && lib.hasInfix "@pre-upgrade-" safetyText
+    ) "the ZFS pre-upgrade snapshot does not precede `pacman -Syu`")
+
+    (check "safety-upgrade/snapshot-failure-aborts-before-upgrading" (
+      lib.hasInfix ''zfs snapshot "$snap" || fail'' safetyText
+      && lib.hasInfix "no upgrade without a way back" safetyText
+    ) "a failed snapshot does not abort the run before the upgrade")
+
+    # A completed full upgrade is a start whose transaction completed before the next run --
+    # a failed start must never read as an upgrade and silence the age gate.
+    (check "safety-upgrade/last-full-reads-completed-log-upgrades" (
+      lib.hasInfix "starting full system upgrade" safetyText
+      && lib.hasInfix ''\[ALPM\] transaction completed'' safetyText
+      && lib.hasInfix ''\[PACMAN\] Running'' safetyText
+      && lib.hasInfix "log_full()" safetyText
+      && lib.hasInfix "last_full()" safetyText
+    ) "script does not derive the last full upgrade from completed log transactions")
+
+    (check "safety-upgrade/too-young-keeps-the-previous-result" (
+      lib.hasInfix "s/^nixarch_safety_upgrade_last_result //p" safetyText
+      && lib.hasInfix "|| echo 1" safetyText
+    ) "a too-young run does not keep the previous result metric (default 1)")
+
+    (check "safety-upgrade/failure-records-zero-and-exits-nonzero" (
+      lib.hasInfix ''write "$last" 0'' safetyText && lib.hasInfix "exit 1" safetyText
+    ) "a failed run does not record result 0 and exit non-zero")
+
+    (check "safety-upgrade/textfile-write-is-atomic"
+      (lib.hasInfix ''mv -f "$out.new" "$out"'' safetyText)
+      "the textfile metrics are not written atomically (.new + mv -f)"
+    )
+
+    (check "safety-upgrade/default-metric-names-rendered" (
+      lib.hasInfix "nixarch_last_full_upgrade_timestamp_seconds" safetyText
+      && lib.hasInfix "nixarch_safety_upgrade_last_result" safetyText
+    ) "default metric names missing from the rendered script")
+
+    (check "safety-upgrade/custom-metric-names-and-textfile" (
+      lib.hasInfix "custom_last_upgrade" safetyCustomText
+      && lib.hasInfix "custom_last_result" safetyCustomText
+      && lib.hasInfix "custom-upgrade.prom" safetyCustomText
+      && !(lib.hasInfix "nixarch_last_full_upgrade_timestamp_seconds" safetyCustomText)
+    ) "custom metric names / textfile name do not reach the rendered script")
+
+    (check "safety-upgrade/null-textfile-dir-disables-metrics" (
+      !(lib.hasInfix ".prom" safetyNoMetricsText)
+      && !(lib.hasInfix "nixarch_last_full_upgrade_timestamp_seconds" safetyNoMetricsText)
+      && lib.hasInfix "pacman -Syu" safetyNoMetricsText
+    ) "textfileDir = null still renders metrics, or disabling metrics broke the upgrade step")
+  ];
+
+  # ═══════════════════════════════════════════════════════════════════════════════════════════
   # home/shell and home/dev (home/shell.nix, home/dev.nix)
   # ═══════════════════════════════════════════════════════════════════════════════════════════
 
@@ -3212,6 +3437,7 @@ let
     ++ foreignServiceChecks
     ++ homeShellChecks
     ++ homeDevChecks
+    ++ safetyUpgradeChecks
     ++ etcSourceClassChecks;
 
   failed = builtins.filter (r: !r.ok) results;

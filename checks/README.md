@@ -182,6 +182,19 @@ consumed by `home/shell.nix` and `home/dev.nix`.
   `pull.rebase`, `push.autoSetupRemote` at `mkDefault`), leaves `userName`/`userEmail` unset
   when `null` and writes them when set (staying inert when disabled), enables `programs.direnv`
   plus `nix-direnv`, and lets consumer overrides win over `mkDefault`.
+- **`safety-upgrade`** — disabled renders no service or timer; enabling renders the oneshot
+  service (low nice, idle I/O scheduling, retry on failure, three-per-four-hours start limit,
+  not wanted by any target) and the persistent daily timer. The default `aurUser = null`
+  compiles the AUR step out entirely; with `nixarch.safetyUpgrade.aurUser = "builder"` the
+  script renders `runuser -u builder -- paru -Sua --noconfirm`. Composed with
+  `modules/packages.nix` and an `assumeInstalled` entry, `--assume-installed` occurs exactly
+  twice in the rendered script (splitting on it yields 3 parts) and reaches both
+  `pacman -Syu` and the AUR helper — one occurrence would mean the AUR step was silently
+  omitted. Static invariants pin `pacman -Syu --noconfirm` with no bare `pacman -Sy`, the
+  pacman lock check, the ZFS pre-upgrade snapshot before (by offset) and aborting before the
+  upgrade, the completed-transaction log derivation, the too-young result keeping, atomic
+  textfile writes, default and custom metric names, `textfileDir = null` disabling metrics,
+  and `gnused` on the script PATH.
 - **`etc-source`** — the defect class above, guarded across every module rather than only the one
   that got it wrong. An `environment.etc` entry whose `source` is a plain absolute-path **string**
   pointing outside the store is an artefact built from live system state that nothing validates:
@@ -202,7 +215,7 @@ defaults with `--arg nixdesktop <path>` or `--arg nixaudio <path>` when either l
 
 ```console
 $ nix eval --raw .#checks.x86_64-linux.eval-checks.passedCount
-163
+185
 $ nix-instantiate --eval --strict -A eval-checks.passedCount checks
 ```
 
@@ -210,7 +223,7 @@ A failing check throws before that derivation attribute even exists, with every 
 name and a `got: ...` detail — not just the first one:
 
 ```
-error: nixarch eval-checks FAILED (1/163):
+error: nixarch eval-checks FAILED (1/185):
   - packages/prune-undeclared-defaults-off: got: true
 ```
 
