@@ -165,6 +165,18 @@ consumed by `home/shell.nix` and `home/dev.nix`.
   the reconcile unit and `nixarch.packages.enable`. The module exposes
   `nixarch.logrotate.enableTimerScript` for that static-text pass, the same way `packages` exposes
   `reconcileScript`.
+- **`pacman-cache`** — off by default, contributing no `/etc` entries, packages, masked units, or
+  assertions; enabling with an empty `proxyUrl` fires an assertion; trailing `/` on `proxyUrl`
+  is stripped so proxy URLs never gain a double slash; on the `"arch"` distro only
+  `pacman.d/mirrorlist` is written (with `replaceExisting = true`, proxy `Server =` before fallback
+  `Server =`) and no CachyOS lists or `systemd.maskedUnits` are emitted; on `"cachyos"` all three
+  mirrorlists (`mirrorlist`, `cachyos-mirrorlist`, `cachyos-v3-mirrorlist`) are written and
+  `systemd.maskedUnits` contains `cachyos-rate-mirrors.timer`; enabling `pruneLocalCache` adds
+  `"pacman-contrib"` to `nixarch.packages.pacman` (concatenating with consumer lists) and writes
+  the `PostTransaction` ALPM hook running `/usr/bin/paccache -rk<keepVersions>` (verified for `0`,
+  `1`, and a custom `hookName`); adding an extra mirrorlist key or overriding `fallbackServers`
+  preserves the remaining `mkDefault` mirrorlist entries and `proxyPath`. All evaluated configs are
+  also swept by `etc-source` (`liveSourceOffenders`).
 - **`foreign-service`** — an empty `nixarch.foreignServices` attrset is inert; string
   `configFiles` entries render as `text` with `replaceExisting = true` and a store-path
   `source`, while path entries render as `source` with `replaceExisting = true`; the bridge
@@ -215,7 +227,7 @@ defaults with `--arg nixdesktop <path>` or `--arg nixaudio <path>` when either l
 
 ```console
 $ nix eval --raw .#checks.x86_64-linux.eval-checks.passedCount
-185
+194
 $ nix-instantiate --eval --strict -A eval-checks.passedCount checks
 ```
 
@@ -223,7 +235,7 @@ A failing check throws before that derivation attribute even exists, with every 
 name and a `got: ...` detail — not just the first one:
 
 ```
-error: nixarch eval-checks FAILED (1/185):
+error: nixarch eval-checks FAILED (1/194):
   - packages/prune-undeclared-defaults-off: got: true
 ```
 

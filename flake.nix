@@ -103,6 +103,10 @@
         # asserted like cachyos-tools. See modules/cachyos-settings.nix for the full inventory,
         # the measured sysctl state and the domain overlaps keeping it implies.
         cachyos-settings = ./modules/cachyos-settings.nix;
+
+        # Pacman HTTP caching proxy mirrorlists, optional PostTransaction paccache hook, and
+        # mirror-ranking timer masking. See modules/pacman-cache.nix.
+        pacman-cache = ./modules/pacman-cache.nix;
       };
       nixosModules = {
         # NixOS realises users with the same userborn as system-manager and

@@ -56,6 +56,10 @@ let
         type = lib.types.attrsOf lib.types.attrs;
         default = { };
       };
+      systemd.maskedUnits = lib.mkOption {
+        type = lib.types.listOf lib.types.str;
+        default = [ ];
+      };
       environment.systemPackages = lib.mkOption {
         type = lib.types.listOf lib.types.package;
         default = [ ];
@@ -2702,6 +2706,197 @@ let
   ];
 
   # ═══════════════════════════════════════════════════════════════════════════════════════════
+  # pacman-cache (modules/pacman-cache.nix)
+  # ═══════════════════════════════════════════════════════════════════════════════════════════
+
+  evalPacmanCache =
+    extraConfig:
+    evalMod [
+      ../modules/pacman-cache.nix
+      ../modules/packages.nix
+      extraConfig
+    ];
+
+  pacmanCacheDisabled = evalPacmanCache { };
+  pacmanCacheEmptyProxy = evalPacmanCache { nixarch.pacmanCache.enable = true; };
+  pacmanCacheArch = evalPacmanCache {
+    nixarch.pacmanCache = {
+      enable = true;
+      proxyUrl = "http://arch-cache.example/";
+    };
+  };
+  pacmanCacheCachyos = evalPacmanCache {
+    nixarch.packages.distro = "cachyos";
+    nixarch.pacmanCache = {
+      enable = true;
+      proxyUrl = "http://arch-cache.example";
+    };
+  };
+  pacmanCachePrune0 = evalPacmanCache {
+    nixarch.packages.pacman = [ "git" ];
+    nixarch.pacmanCache = {
+      enable = true;
+      proxyUrl = "http://arch-cache.example";
+      pruneLocalCache.enable = true;
+    };
+  };
+  pacmanCachePrune1 = evalPacmanCache {
+    nixarch.pacmanCache = {
+      enable = true;
+      proxyUrl = "http://arch-cache.example";
+      pruneLocalCache = {
+        enable = true;
+        keepVersions = 1;
+      };
+    };
+  };
+  pacmanCacheCustomMirrorlist = evalPacmanCache {
+    nixarch.pacmanCache = {
+      enable = true;
+      proxyUrl = "http://arch-cache.example";
+      mirrorlists.extra-mirrorlist = {
+        proxyPath = "/repo/extra/$arch/$repo";
+        fallbackServers = [ "https://extra.example/$arch/$repo" ];
+      };
+    };
+  };
+  pacmanCacheOverrideField = evalPacmanCache {
+    nixarch.pacmanCache = {
+      enable = true;
+      proxyUrl = "http://arch-cache.example";
+      mirrorlists.mirrorlist.fallbackServers = [ "https://fallback.example/$repo/os/$arch" ];
+      pruneLocalCache = {
+        enable = true;
+        hookName = "80-custom-paccache.hook";
+      };
+    };
+  };
+
+  pacmanCacheChecks = [
+    (check "pacman-cache/disabled-renders-nothing" (
+      !pacmanCacheDisabled.nixarch.pacmanCache.enable
+      && pacmanCacheDisabled.environment.etc == { }
+      && pacmanCacheDisabled.nixarch.packages.pacman == [ ]
+      && pacmanCacheDisabled.systemd.maskedUnits == [ ]
+      && pacmanCacheDisabled.assertions == [ ]
+    ) "got etc=${builtins.toJSON (builtins.attrNames pacmanCacheDisabled.environment.etc)}")
+
+    (check "pacman-cache/enabled-with-empty-proxy-url-fails-assertion"
+      (lib.any (a: !a.assertion) pacmanCacheEmptyProxy.assertions)
+      "assertions: ${builtins.toJSON (map (a: a.assertion) pacmanCacheEmptyProxy.assertions)}"
+    )
+
+    (check "pacman-cache/arch-trailing-slash-normalised-proxy-first-fallback-second" (
+      let
+        text = pacmanCacheArch.environment.etc."pacman.d/mirrorlist".text or "";
+        proxyIdx = firstInfixIndex "Server = http://arch-cache.example/repo/archlinux/$repo/os/$arch" text;
+        fallbackIdx = firstInfixIndex "Server = https://geo.mirror.pkgbuild.com/$repo/os/$arch" text;
+      in
+      pacmanCacheArch.assertions != [ ]
+      && lib.all (a: a.assertion) pacmanCacheArch.assertions
+      && (pacmanCacheArch.environment.etc."pacman.d/mirrorlist".replaceExisting or false) == true
+      && proxyIdx != null
+      && fallbackIdx != null
+      && proxyIdx < fallbackIdx
+      && !(lib.hasInfix "example//" text)
+    ) "got: ${builtins.toJSON (pacmanCacheArch.environment.etc."pacman.d/mirrorlist" or null)}")
+
+    (check "pacman-cache/arch-has-no-cachyos-lists-or-masked-timers"
+      (
+        !(pacmanCacheArch.environment.etc ? "pacman.d/cachyos-mirrorlist")
+        && !(pacmanCacheArch.environment.etc ? "pacman.d/cachyos-v3-mirrorlist")
+        && !(pacmanCacheArch.environment.etc ? "pacman.d/hooks/90-paccache.hook")
+        && pacmanCacheArch.systemd.maskedUnits == [ ]
+        && pacmanCacheArch.nixarch.packages.pacman == [ ]
+      )
+      "etc=${builtins.toJSON (builtins.attrNames pacmanCacheArch.environment.etc)}, masked=${builtins.toJSON pacmanCacheArch.systemd.maskedUnits}"
+    )
+
+    (check "pacman-cache/cachyos-renders-all-three-lists-and-masks-timer"
+      (
+        let
+          etc = pacmanCacheCachyos.environment.etc;
+        in
+        etc ? "pacman.d/mirrorlist"
+        && etc ? "pacman.d/cachyos-mirrorlist"
+        && etc ? "pacman.d/cachyos-v3-mirrorlist"
+        && (etc."pacman.d/cachyos-mirrorlist".replaceExisting or false) == true
+        && (etc."pacman.d/cachyos-v3-mirrorlist".replaceExisting or false) == true
+        && lib.hasInfix "Server = http://arch-cache.example/repo/cachyos/$arch/$repo" (
+          etc."pacman.d/cachyos-mirrorlist".text or ""
+        )
+        && lib.hasInfix "Server = https://at.cachyos.org/repo/$arch/$repo" (
+          etc."pacman.d/cachyos-mirrorlist".text or ""
+        )
+        && lib.hasInfix "Server = http://arch-cache.example/repo/cachyos/$arch_v3/$repo" (
+          etc."pacman.d/cachyos-v3-mirrorlist".text or ""
+        )
+        && lib.hasInfix "Server = https://at.cachyos.org/repo/$arch_v3/$repo" (
+          etc."pacman.d/cachyos-v3-mirrorlist".text or ""
+        )
+        && pacmanCacheCachyos.systemd.maskedUnits == [ "cachyos-rate-mirrors.timer" ]
+      )
+      "etc=${builtins.toJSON (builtins.attrNames pacmanCacheCachyos.environment.etc)}, masked=${builtins.toJSON pacmanCacheCachyos.systemd.maskedUnits}"
+    )
+
+    (check "pacman-cache/prune-on-keep-0-concatenates-pacman-contrib-and-writes-hook"
+      (
+        let
+          hook = pacmanCachePrune0.environment.etc."pacman.d/hooks/90-paccache.hook" or { };
+          hookText = hook.text or "";
+        in
+        lib.elem "pacman-contrib" pacmanCachePrune0.nixarch.packages.pacman
+        && lib.elem "git" pacmanCachePrune0.nixarch.packages.pacman
+        && (hook.replaceExisting or false) == true
+        && lib.hasInfix "Operation = Install" hookText
+        && lib.hasInfix "Operation = Upgrade" hookText
+        && lib.hasInfix "Type = Package" hookText
+        && lib.hasInfix "Target = *" hookText
+        && lib.hasInfix "When = PostTransaction" hookText
+        && lib.hasInfix "Exec = /usr/bin/paccache -rk0" hookText
+      )
+      "pacman=${builtins.toJSON pacmanCachePrune0.nixarch.packages.pacman}, hook=${
+        builtins.toJSON (pacmanCachePrune0.environment.etc."pacman.d/hooks/90-paccache.hook" or null)
+      }"
+    )
+
+    (check "pacman-cache/prune-on-keep-1-renders-rk1"
+      (
+        let
+          hookText = pacmanCachePrune1.environment.etc."pacman.d/hooks/90-paccache.hook".text or "";
+        in
+        lib.elem "pacman-contrib" pacmanCachePrune1.nixarch.packages.pacman
+        && lib.hasInfix "Exec = /usr/bin/paccache -rk1" hookText
+      )
+      "hook=${
+        builtins.toJSON (pacmanCachePrune1.environment.etc."pacman.d/hooks/90-paccache.hook" or null)
+      }"
+    )
+
+    (check "pacman-cache/extra-mirrorlist-preserves-default-mirrorlist" (
+      pacmanCacheCustomMirrorlist.environment.etc ? "pacman.d/mirrorlist"
+      && pacmanCacheCustomMirrorlist.environment.etc ? "pacman.d/extra-mirrorlist"
+      && lib.hasInfix "Server = http://arch-cache.example/repo/extra/$arch/$repo" (
+        pacmanCacheCustomMirrorlist.environment.etc."pacman.d/extra-mirrorlist".text or ""
+      )
+    ) "etc=${builtins.toJSON (builtins.attrNames pacmanCacheCustomMirrorlist.environment.etc)}")
+
+    (check "pacman-cache/partial-mirrorlist-override-and-custom-hook-name" (
+      let
+        text = pacmanCacheOverrideField.environment.etc."pacman.d/mirrorlist".text or "";
+        proxyIdx = firstInfixIndex "Server = http://arch-cache.example/repo/archlinux/$repo/os/$arch" text;
+        fallbackIdx = firstInfixIndex "Server = https://fallback.example/$repo/os/$arch" text;
+      in
+      proxyIdx != null
+      && fallbackIdx != null
+      && proxyIdx < fallbackIdx
+      && !(lib.hasInfix "geo.mirror.pkgbuild.com" text)
+      && pacmanCacheOverrideField.environment.etc ? "pacman.d/hooks/80-custom-paccache.hook"
+      && !(pacmanCacheOverrideField.environment.etc ? "pacman.d/hooks/90-paccache.hook")
+    ) "etc=${builtins.toJSON (builtins.attrNames pacmanCacheOverrideField.environment.etc)}")
+  ];
+
+  # ═══════════════════════════════════════════════════════════════════════════════════════════
   # THE DEFECT CLASS, guarded across every module rather than only the one that got it wrong.
   #
   # An `environment.etc` entry whose `source` is a plain absolute-path STRING pointing OUTSIDE the
@@ -2750,6 +2945,14 @@ let
     logrotateOn
     logrotateWithHostList
     logrotateWithDropin
+    pacmanCacheDisabled
+    pacmanCacheEmptyProxy
+    pacmanCacheArch
+    pacmanCacheCachyos
+    pacmanCachePrune0
+    pacmanCachePrune1
+    pacmanCacheCustomMirrorlist
+    pacmanCacheOverrideField
     foreignServiceEtc
   ];
 
@@ -3434,6 +3637,7 @@ let
     ++ cachyosToolsChecks
     ++ cachyosSettingsChecks
     ++ logrotateChecks
+    ++ pacmanCacheChecks
     ++ foreignServiceChecks
     ++ homeShellChecks
     ++ homeDevChecks

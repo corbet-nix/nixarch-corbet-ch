@@ -14,7 +14,7 @@ currently empty; modules are exported individually as described below.
 
 | Output | Names | Purpose |
 |---|---|---|
-| `systemManagerModules` | `gshadow-sync`, `device-gids`, `packages`, `packages-audit`, `safety-upgrade`, `base-packages`, `foreign-service`, `logrotate`, `gcroot-guard`, `desktop-backend`, `audio-backend`, `shelly`, `cachyos-tools`, `cachyos-settings` | Modules for a `system-manager` configuration. |
+| `systemManagerModules` | `gshadow-sync`, `device-gids`, `packages`, `packages-audit`, `safety-upgrade`, `base-packages`, `foreign-service`, `logrotate`, `pacman-cache`, `gcroot-guard`, `desktop-backend`, `audio-backend`, `shelly`, `cachyos-tools`, `cachyos-settings` | Modules for a `system-manager` configuration. |
 | `nixosModules` | `gshadow-sync`, `device-gids`, `default` (`gshadow-sync`) | The same modules for NixOS, where the underlying mechanisms are identical. |
 | `homeManagerModules` | `shell`, `dev`, `desktop`, `audio` | Modules for a Home Manager configuration. |
 | `packages.x86_64-linux.pacutils-build` | `pkgs/pacutils/` | The build of the pacutils repair package for CachyOS Pacman 7.1 in an isolated Arch container through a BuildKit daemon you provide; see [`pkgs/pacutils/README.md`](pkgs/pacutils/README.md). |
@@ -273,6 +273,25 @@ enabled option on another distro raises an assertion.
 | `nixarch.logrotate.dropins` | attribute set of (path or string) | `{}` | Drop-in name to content, installed at `/etc/logrotate.d/<name>`; a string becomes `text`, a path becomes `source`, always with `replaceExisting = true`. |
 | `nixarch.logrotate.enableTimerScript` | package, read-only | computed | The generated timer-enable script, exposed for static checks. |
 
+### `nixarch.pacmanCache`
+
+Routes `/etc/pacman.d/*mirrorlist` through an HTTP caching proxy (with
+fallback mirrors after the proxy), masks mirror-ranking timers that would
+overwrite them, and optionally installs a `PostTransaction` ALPM hook running
+`paccache` while adding `"pacman-contrib"` to `nixarch.packages.pacman`.
+
+| Option | Type | Default | Purpose |
+|---|---|---|---|
+| `nixarch.pacmanCache.enable` | bool | `false` | Enable proxy mirrorlists and optional cache pruning. |
+| `nixarch.pacmanCache.proxyUrl` | string | `""` | Base URL of the HTTP caching proxy; a trailing `/` is stripped. Asserted non-empty when enabled. |
+| `nixarch.pacmanCache.mirrorlists` | attribute set of submodule | per-key `mkDefault` from `distro` | Map of `/etc/pacman.d/<name>` entries; `"arch"` populates `mirrorlist`, `"cachyos"` adds `cachyos-mirrorlist` and `cachyos-v3-mirrorlist`. |
+| `nixarch.pacmanCache.mirrorlists.<name>.proxyPath` | string | — | Path appended to `proxyUrl` for the primary `Server =` line. |
+| `nixarch.pacmanCache.mirrorlists.<name>.fallbackServers` | list of string | `[]` | Fallback `Server =` URLs appended after the proxy line. |
+| `nixarch.pacmanCache.pruneLocalCache.enable` | bool | `false` | Install the ALPM hook and add `"pacman-contrib"` to `nixarch.packages.pacman`. |
+| `nixarch.pacmanCache.pruneLocalCache.keepVersions` | unsigned integer | `0` | Number of package versions retained by `/usr/bin/paccache -rk<keepVersions>`. |
+| `nixarch.pacmanCache.pruneLocalCache.hookName` | string | `"90-paccache.hook"` | Filename of the ALPM hook under `/etc/pacman.d/hooks/`. |
+| `nixarch.pacmanCache.maskedTimers` | list of string | `["cachyos-rate-mirrors.timer"]` on `cachyos`, else `[]` | Timer units passed to `systemd.maskedUnits` when enabled and non-empty. |
+
 ### `nixarch.home.shell`
 
 | Option | Type | Default | Purpose |
@@ -352,6 +371,7 @@ against a live machine.
 | `cachyos-tools` | All four options default off and are independent; each is gated on `distro = "cachyos"` with an assertion on other distros; nothing lands in `aur`; the lists concatenate. |
 | `cachyos-settings` | Off by default; enabling on CachyOS adds exactly `cachyos-settings`; other distros emit nothing and fail an assertion. |
 | `logrotate` | Off by default; enabling adds exactly `logrotate` and a timer-enable oneshot ordered after the reconciler without a hard `require`; no `/etc` symlink for the timer is rendered; drop-ins render under `logrotate.d/<name>` with `replaceExisting`. |
+| `pacman-cache` | Off by default; empty `proxyUrl` fails an assertion when enabled; trailing `/` in `proxyUrl` is stripped; Arch writes `mirrorlist` (proxy first, fallback second) with no CachyOS lists or masked timers; CachyOS adds both CachyOS mirrorlists and masks `cachyos-rate-mirrors.timer`; enabling `pruneLocalCache` adds `pacman-contrib` and writes the `PostTransaction` `paccache -rk<N>` hook; per-key/per-field `mkDefault` preserves defaults on custom or partial mirrorlist overrides. |
 | `foreign-service` | Empty `foreignServices` is inert; string and path `configFiles` render with `replaceExisting = true`; the reapply oneshot sets `wantedBy`, `Type`, `RemainAfterExit`, host `PATH`, and `restartTriggers` tracking `environment.etc.<dest>.source`; `restartUnits`, `reapply`, and the empty-actions warning branch render as declared. |
 | `home-shell` | Off by default; enabling turns on `programs.{fish,starship,zoxide,fzf}` at `mkDefault`, and consumer overrides win without conflict. |
 | `home-dev` | Off by default; enabling turns on `programs.git` defaults and `programs.direnv` + `nix-direnv` at `mkDefault`, keeps `userName`/`userEmail` unset until supplied, and lets consumer overrides win. |
