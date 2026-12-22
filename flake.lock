@@ -71,11 +71,11 @@
         "system-manager": "system-manager"
       },
       "locked": {
-        "lastModified": 1796797111,
-        "narHash": "sha256-O605NJuzPZaKHuZMFMPCfrOFowMNhMbnP/DtJVQBJrY=",
+        "lastModified": 1797874150,
+        "narHash": "sha256-QYsb9lwEniJsy63cOH6tIT4nGx4iVqPlcaudWehxVyc=",
         "ref": "refs/heads/main",
-        "rev": "a559db71e3ec971f07c7a89f92b3490a831baabf",
-        "revCount": 30,
+        "rev": "38d450c1a993ca31358efff6677b93e9f8cdffab",
+        "revCount": 34,
         "type": "git",
         "url": "https://git.corbet.ch/corbet-nix/nixhost-corbet-ch.git"
       },
