@@ -1,4 +1,4 @@
-FROM archlinux:base-devel@sha256:3dde0fca7dc76d464db92f9efeeb5a2d0559719c94b7dbb646b52f73fc1bff5e AS build
+FROM archlinux:base-devel@sha256:9ab5aada7a50a0605f5ec839d8f8ea9213b64739cc9a0e4785d63f3b076eff28 AS build
 RUN pacman -Syu --noconfirm --needed git perl libmakepkg-dropins && useradd --create-home builder && \
     install -d -o builder -g builder /work /out
 # CachyOS adds a network-sandbox libalpm accessor absent from upstream Arch.
